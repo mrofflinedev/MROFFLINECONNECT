@@ -2,7 +2,8 @@ import pino from 'pino';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  delay
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore
 } from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { getActiveSessionIds, useMultiUserMongoAuthState } from './database.js';
@@ -12,6 +13,21 @@ const logger = pino({ level: config.logLevel });
 const activeSockets = new Map();
 const presenceTimers = new Map();
 const expiryTimers = new Map();
+
+// Cache latest WA Web version once so every pairing request uses a valid version instantly
+let cachedVersion = null;
+async function getWaVersion() {
+  if (cachedVersion) return cachedVersion;
+  try {
+    const { version } = await fetchLatestBaileysVersion();
+    cachedVersion = version;
+    logger.info({ version }, 'Fetched latest WhatsApp Web version');
+    return version;
+  } catch (err) {
+    logger.warn({ err }, 'Could not fetch latest WA version, falling back to default');
+    return undefined;
+  }
+}
 
 export async function startSession(phoneNumber, isNewPairing = false) {
   const cleanNumber = phoneNumber.replace(/\D/g, '');
@@ -31,23 +47,30 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     activeSockets.delete(cleanNumber);
   }
 
-  // Wipe stale half-paired credentials when user explicitly requests a new code
+  // Wipe stale half-paired credentials when requesting a fresh code
   if (isNewPairing) {
     const tempAuth = await useMultiUserMongoAuthState(cleanNumber);
     await tempAuth.clearSession();
   }
 
   const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
+  const version = await getWaVersion();
 
   const sock = makeWASocket({
-    auth: state,
-    browser: Browsers.ubuntu('Chrome'),
+    ...(version ? { version } : {}),
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore(state.keys, logger)
+    },
+    browser: Browsers.macOS('Chrome'),
     logger,
     printQRInTerminal: false,
     markOnlineOnConnect: false,
     syncFullHistory: false,
-    connectTimeoutMs: 30000,
-    keepAliveIntervalMs: 20000
+    generateHighQualityLinkPreview: false,
+    connectTimeoutMs: 60000,
+    defaultQueryTimeoutMs: 60000,
+    keepAliveIntervalMs: 25000
   });
 
   activeSockets.set(cleanNumber, sock);
@@ -59,6 +82,23 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     } catch (err) {
       logger.error({ err, user: cleanNumber }, 'Failed saving creds');
     }
+  });
+
+  // Promise that resolves the exact moment WebSocket enters 'connecting' state
+  const readyForPairing = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('WhatsApp server handshake timed out. Try again.')), 20000);
+    const listener = ({ connection, lastDisconnect }) => {
+      if (connection === 'connecting' || connection === 'open') {
+        clearTimeout(timeout);
+        sock.ev.off('connection.update', listener);
+        resolve();
+      } else if (connection === 'close') {
+        clearTimeout(timeout);
+        sock.ev.off('connection.update', listener);
+        reject(new Error(`Connection closed early (${lastDisconnect?.error?.output?.statusCode || 'unknown'})`));
+      }
+    };
+    sock.ev.on('connection.update', listener);
   });
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
@@ -88,7 +128,7 @@ export async function startSession(phoneNumber, isNewPairing = false) {
         return;
       }
 
-      // Immediately reconnect on 515 (restartRequired) right after user enters pairing code
+      // Immediately reconnect on 515 (restartRequired) right after entering the code on your phone
       const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       if (isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber)) {
         const waitMs = isPairingRestart ? 200 : 2500;
@@ -98,8 +138,8 @@ export async function startSession(phoneNumber, isNewPairing = false) {
   });
 
   if (!state.creds.registered && isNewPairing) {
-    // Wait until socket starts connecting before requesting code
-    await delay(1500);
+    await readyForPairing;
+    await new Promise((r) => setTimeout(r, 1200));
     const rawCode = await sock.requestPairingCode(cleanNumber);
     const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
 
@@ -127,6 +167,7 @@ export async function startSession(phoneNumber, isNewPairing = false) {
 }
 
 export async function restoreAllSessions() {
+  await getWaVersion();
   const sessionIds = await getActiveSessionIds();
   logger.info({ count: sessionIds.length }, 'Restoring linked WhatsApp accounts from MongoDB...');
   for (const id of sessionIds) {
