@@ -1,0 +1,119 @@
+import express from 'express';
+import pino from 'pino';
+import qrcode from 'qrcode-terminal';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason
+} from '@whiskeysockets/baileys';
+import { config } from './config.js';
+import { connectDatabase, getAllSettings, useMongoAuthState } from './database.js';
+import { attachHandlers, maintainPresence } from './handler.js';
+
+const logger = pino({ level: config.logLevel });
+const app = express();
+app.disable('x-powered-by');
+app.get('/', (_request, response) => response.status(200).send('MROFFLINECONNECT is Alive!'));
+app.get('/health', (_request, response) => response.status(200).json({ status: 'ok' }));
+
+const server = app.listen(config.port, '0.0.0.0', () => {
+  logger.info({ port: config.port }, 'Health-check server listening');
+});
+
+let activeSocket;
+let reconnectTimer;
+let presenceTimer;
+let shuttingDown = false;
+let pairingRequested = false;
+
+async function startWhatsApp() {
+  if (shuttingDown) return;
+  const { state, saveCreds } = await useMongoAuthState();
+  const sock = makeWASocket({
+    auth: state,
+    browser: Browsers.ubuntu('Chrome'),
+    logger,
+    printQRInTerminal: false,
+    markOnlineOnConnect: false,
+    syncFullHistory: false
+  });
+  activeSocket = sock;
+  attachHandlers(sock);
+
+  sock.ev.on('creds.update', () => {
+    saveCreds().catch((error) => logger.error({ err: error }, 'Failed to persist WhatsApp credentials'));
+  });
+
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    if (qr && config.pairingMethod === 'qr') {
+      logger.info('Scan this QR code from WhatsApp > Linked devices > Link a device:');
+      qrcode.generate(qr, { small: true });
+    }
+
+    if (connection === 'open') {
+      pairingRequested = false;
+      logger.info({ user: sock.user?.id }, 'WhatsApp connection established');
+      clearInterval(presenceTimer);
+      presenceTimer = setInterval(() => {
+        maintainPresence(sock).catch((error) => logger.warn({ err: error }, 'Presence update failed'));
+      }, 4 * 60 * 1000);
+      try {
+        await maintainPresence(sock);
+      } catch (error) {
+        logger.warn({ err: error }, 'Initial presence update failed');
+      }
+    }
+
+    if (connection === 'close') {
+      clearInterval(presenceTimer);
+      pairingRequested = false;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      logger.warn({ code }, 'WhatsApp connection closed');
+      if (code === DisconnectReason.loggedOut) {
+        logger.error('WhatsApp session was logged out. Remove the MongoDB auth records and pair again.');
+        return;
+      }
+      if (!shuttingDown) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          startWhatsApp().catch((error) => logger.error({ err: error }, 'Reconnect failed'));
+        }, 5000);
+      }
+    }
+  });
+
+  if (!state.creds.registered && !pairingRequested) {
+    if (config.pairingMethod === 'code' && config.phoneNumber) {
+      pairingRequested = true;
+      const code = await sock.requestPairingCode(config.phoneNumber);
+      logger.info(`Pairing code: ${code}`);
+      logger.info('On your phone, open WhatsApp > Linked devices > Link a device > Link with phone number instead.');
+    } else if (config.pairingMethod === 'code') {
+      logger.warn('PHONE_NUMBER is empty; set PAIRING_METHOD=qr or provide PHONE_NUMBER for pairing code.');
+    }
+  }
+}
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'Shutting down');
+  clearTimeout(reconnectTimer);
+  clearInterval(presenceTimer);
+  activeSocket?.end(new Error(`Process received ${signal}`));
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+
+process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+try {
+  await connectDatabase();
+  logger.info('MongoDB connected; WhatsApp auth and settings are persisted.');
+  await getAllSettings();
+  await startWhatsApp();
+} catch (error) {
+  logger.fatal({ err: error }, 'Application startup failed');
+  process.exitCode = 1;
+  server.close();
+}

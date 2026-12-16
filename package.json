@@ -1,0 +1,26 @@
+{
+  "name": "mrofflineconnect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A modular, MongoDB-persisted WhatsApp assistant built with Baileys.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js && node --check handler.js && node --check database.js && node --check config.js && for f in commands/*.js utils/*.js; do node --check \"$f\" || exit 1; done"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.3",
+    "axios": "1.22.0",
+    "dotenv": "18.0.10",
+    "express": "5.3.0",
+    "ffmpeg-static": "5.3.0",
+    "mongoose": "9.13.6",
+    "pino": "10.4.0",
+    "qrcode-terminal": "0.12.0",
+    "sharp": "0.35.6",
+    "wa-sticker-formatter": "5.0.0"
+  }
+}
