@@ -1,5 +1,10 @@
 import pino from 'pino';
-import makeWASocket, { Browsers, DisconnectReason, delay } from '@whiskeysockets/baileys';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  delay,
+  fetchLatestBaileysVersion
+} from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { getActiveSessionIds, useMultiUserMongoAuthState } from './database.js';
 import { attachHandlers, maintainPresence } from './handler.js';
@@ -15,7 +20,6 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     throw new Error('Invalid phone number format. Use international format e.g. 254712345678');
   }
 
-  // Close existing unlinked socket if user requests a fresh code
   if (activeSockets.has(cleanNumber)) {
     const existing = activeSockets.get(cleanNumber);
     if (existing?.user && !isNewPairing) {
@@ -28,21 +32,29 @@ export async function startSession(phoneNumber, isNewPairing = false) {
   }
 
   const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
+  const { version } = await fetchLatestBaileysVersion();
 
   const sock = makeWASocket({
+    version,
     auth: state,
-    browser: Browsers.ubuntu('Chrome'),
+    browser: Browsers.macOS('Chrome'),
     logger,
     printQRInTerminal: false,
     markOnlineOnConnect: false,
-    syncFullHistory: false
+    syncFullHistory: false,
+    connectTimeoutMs: 60000,
+    keepAliveIntervalMs: 25000
   });
 
   activeSockets.set(cleanNumber, sock);
   attachHandlers(sock);
 
-  sock.ev.on('creds.update', () => {
-    saveCreds().catch((err) => logger.error({ err, user: cleanNumber }, 'Failed saving creds'));
+  sock.ev.on('creds.update', async () => {
+    try {
+      await saveCreds();
+    } catch (err) {
+      logger.error({ err, user: cleanNumber }, 'Failed saving creds');
+    }
   });
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
@@ -63,6 +75,7 @@ export async function startSession(phoneNumber, isNewPairing = false) {
       clearInterval(presenceTimers.get(cleanNumber));
       presenceTimers.delete(cleanNumber);
       const statusCode = lastDisconnect?.error?.output?.statusCode;
+      logger.warn({ user: cleanNumber, statusCode }, 'Session connection closed');
 
       if (statusCode === DisconnectReason.loggedOut) {
         logger.warn({ user: cleanNumber }, 'Session logged out. Cleaning up database...');
@@ -71,20 +84,21 @@ export async function startSession(phoneNumber, isNewPairing = false) {
         return;
       }
 
-      // Auto-reconnect if already registered
-      if (state.creds.registered) {
-        setTimeout(() => startSession(cleanNumber, false).catch(() => {}), 5000);
+      // CRITICAL FIX: WhatsApp sends 515 (restartRequired) right after you enter the pairing code on your phone.
+      // Reconnect immediately so the pairing handshake completes!
+      const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+      if (isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber)) {
+        const waitMs = isPairingRestart ? 500 : 3000;
+        setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
       }
     }
   });
 
-  // If not yet linked, generate pairing code and start 10-minute expiration timer
-  if (!state.creds.registered) {
-    await delay(2500); // Wait briefly for socket handshake
+  if (!state.creds.registered && isNewPairing) {
+    await delay(3000);
     const rawCode = await sock.requestPairingCode(cleanNumber);
     const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
 
-    // Auto-expire after 10 minutes (600,000 ms) if not linked
     clearTimeout(expiryTimers.get(cleanNumber));
     const expTimer = setTimeout(async () => {
       if (!sock.user) {
