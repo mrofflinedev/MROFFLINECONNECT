@@ -6,7 +6,12 @@ import makeWASocket, {
   DisconnectReason
 } from '@whiskeysockets/baileys';
 import { config } from './config.js';
-import { connectDatabase, getAllSettings, useMongoAuthState } from './database.js';
+import {
+  connectDatabase,
+  enableDefaultStatusAutomation,
+  getAllSettings,
+  useMongoAuthState
+} from './database.js';
 import { attachHandlers, maintainPresence } from './handler.js';
 import { getBrandImage } from './utils/branding.js';
 import { attachDashboard } from './dashboard.js';
@@ -147,6 +152,7 @@ process.once('SIGTERM', () => shutdown('SIGTERM'));
 try {
   await connectDatabase();
   logger.info('MongoDB connected; WhatsApp auth and settings are persisted.');
+  await enableDefaultStatusAutomation();
   await getAllSettings();
   await startWhatsApp();
 } catch (error) {

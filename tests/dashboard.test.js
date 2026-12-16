@@ -8,7 +8,7 @@ process.env.OWNER_NUMBER = '15551234567';
 process.env.DASHBOARD_PASSWORD = 'a-unique-test-password-long';
 process.env.LOG_LEVEL = 'silent';
 
-await import('../database.js');
+const { enableDefaultStatusAutomation, getAllSettings } = await import('../database.js');
 const mongoose = (await import('mongoose')).default;
 const { attachDashboard } = await import('../dashboard.js');
 const { generalCommands } = await import('../commands/general.js');
@@ -31,6 +31,9 @@ async function waitForItem(items, predicate, description) {
 
 mongoose.models.Setting.find = () => ({
   lean: async () => Object.entries(storedSettings).map(([key, value]) => ({ _id: key, value }))
+});
+mongoose.models.Setting.findById = (id) => ({
+  lean: async () => Object.hasOwn(storedSettings, id) ? { _id: id, value: storedSettings[id] } : null
 });
 mongoose.models.Setting.bulkWrite = async (operations) => {
   for (const { updateOne } of operations) {
@@ -55,6 +58,18 @@ mongoose.models.GroupConfig.findByIdAndUpdate = (id, update) => ({
 });
 
 test('phone dashboard, role menus, and command reactions work end to end', async (context) => {
+  storedSettings.autostatus = false;
+  storedSettings.autolike = false;
+  await enableDefaultStatusAutomation();
+  const initialSettings = await getAllSettings();
+  assert.equal(initialSettings.autostatus, true);
+  assert.equal(initialSettings.autolike, true);
+  assert.equal(Object.keys(initialSettings).some((key) => key.startsWith('__system_')), false);
+  storedSettings.autostatus = false;
+  await enableDefaultStatusAutomation();
+  assert.equal((await getAllSettings()).autostatus, false);
+  storedSettings.autostatus = true;
+
   const socket = {
     user: { id: '15551234567@s.whatsapp.net', name: 'Test bot' },
     groupFetchAllParticipating: async () => ({
@@ -167,7 +182,8 @@ test('phone dashboard, role menus, and command reactions work end to end', async
   const handlerSocket = {
     ev: { on: events.on.bind(events) },
     user: { id: '15551234567@s.whatsapp.net' },
-    sendMessage: async (_chat, message) => reactions.push(message)
+    sendMessage: async (_chat, message) => reactions.push(message),
+    readMessages: async (keys) => reactions.push({ read: keys })
   };
   attachHandlers(handlerSocket);
   events.emit('messages.upsert', {
@@ -205,5 +221,21 @@ test('phone dashboard, role menus, and command reactions work end to end', async
     'submenu opened from the selected dropdown row'
   );
   assert.equal(reactions.filter((message) => message.image).length, previousImages + 1);
+  const statusKey = {
+    remoteJid: 'status@broadcast',
+    id: 'status-message',
+    participant: '15557654321@s.whatsapp.net'
+  };
+  events.emit('messages.upsert', {
+    type: 'notify',
+    messages: [{ key: statusKey, message: { conversation: 'status update' } }]
+  });
+  await waitForItem(
+    reactions,
+    (message) => message.react?.key.id === statusKey.id,
+    'automatic status reaction'
+  );
+  assert.ok(reactions.some((message) => message.read?.[0]?.id === statusKey.id));
+  assert.ok(reactions.some((message) => message.react?.text === '💚'));
   assert.deepEqual(dashboardLogs.length, 1);
 });

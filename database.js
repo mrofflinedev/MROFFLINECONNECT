@@ -51,8 +51,8 @@ export async function connectDatabase() {
 
 const defaults = {
   mode: 'private',
-  autostatus: false,
-  autolike: false,
+  autostatus: true,
+  autolike: true,
   autolikeEmoji: '💚',
   alwaysonline: false,
   autotyping: false,
@@ -67,6 +67,30 @@ const defaults = {
     { trigger: 'help', reply: 'Send .menu to see what I can do.' }
   ]
 };
+
+const statusAutomationMigrationId = '__system_status_automation_defaults_v1';
+
+export async function enableDefaultStatusAutomation() {
+  const migration = await Setting.findById(statusAutomationMigrationId).lean();
+  if (migration) return;
+
+  await Setting.bulkWrite([
+    ...['autostatus', 'autolike'].map((key) => ({
+      updateOne: {
+        filter: { _id: key },
+        update: { $set: { value: true } },
+        upsert: true
+      }
+    })),
+    {
+      updateOne: {
+        filter: { _id: statusAutomationMigrationId },
+        update: { $set: { value: true } },
+        upsert: true
+      }
+    }
+  ], { ordered: true });
+}
 
 export async function getSetting(key) {
   const doc = await Setting.findById(key).lean();
@@ -91,7 +115,8 @@ export async function setSettings(settings) {
 
 export async function getAllSettings() {
   const stored = await Setting.find().lean();
-  return { ...defaults, ...Object.fromEntries(stored.map(({ _id, value }) => [_id, value])) };
+  const userSettings = stored.filter(({ _id }) => !_id.startsWith('__system_'));
+  return { ...defaults, ...Object.fromEntries(userSettings.map(({ _id, value }) => [_id, value])) };
 }
 
 export async function getGroupConfig(groupJid) {
