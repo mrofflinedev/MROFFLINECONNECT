@@ -3,296 +3,544 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MROFFLINECONNECT — Link Your WhatsApp</title>
+  <title>MROFFLINECONNECT — MR Offline Dev</title>
+  <link rel="preconnect" href="https://googleapis.com">
+  <link rel="preconnect" href="https://gstatic.com" crossorigin>
   <link href="https://googleapis.com" rel="stylesheet">
   <style>
     :root {
-      --bg: #090d16;
-      --card: rgba(17, 25, 40, 0.88);
-      --border: rgba(255, 255, 255, 0.1);
-      --primary: #10b981;
-      --primary-hover: #059669;
-      --text: #f8fafc;
-      --muted: #94a3b8;
+      --bg-base: #0a0d12;
+      --surface: #121721;
+      --surface-elevated: #18202c;
+      --border: #263040;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
     body {
-      background: radial-gradient(circle at top left, #064e3b 0%, var(--bg) 45%),
-                  radial-gradient(circle at bottom right, #1e1b4b 0%, var(--bg) 50%);
-      color: var(--text);
+      font-family: var(--font-sans);
+      background-color: var(--bg-base);
+      color: var(--text-main);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .container {
-      width: 100%;
-      max-width: 460px;
-      background: var(--card);
-      backdrop-filter: blur(16px);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 32px 28px;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+      justify-content: space-between;
       position: relative;
+      overflow-x: hidden;
     }
-    .badge {
+
+    .bg-photo {
+      position: fixed;
+      inset: 0;
+      background-image: url('https://unsplash.com');
+      background-size: cover;
+      background-position: center;
+      filter: grayscale(25%) contrast(105%);
+      z-index: -2;
+    }
+
+    .bg-overlay {
+      position: fixed;
+      inset: 0;
+      background: linear-gradient(160deg, rgba(10, 13, 18, 0.88) 0%, rgba(10, 13, 18, 0.94) 60%, rgba(10, 13, 18, 0.98) 100%);
+      z-index: -1;
+    }
+
+    header {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text-main);
+    }
+
+    .brand-title {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .brand-title strong {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+
+    .brand-title span {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+    }
+
+    .music-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .music-btn:hover {
+      border-color: var(--accent);
+      background: var(--surface-elevated);
+    }
+
+    main {
+      width: 100%;
+      max-width: 440px;
+      margin: 20px auto;
+      padding: 0 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 28px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
+    }
+
+    .status-line {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      background: rgba(16, 185, 129, 0.15);
-      color: #34d399;
-      padding: 6px 12px;
-      border-radius: 999px;
+      gap: 8px;
+      font-family: var(--font-mono);
       font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 16px;
+      color: var(--text-muted);
+      margin-bottom: 14px;
     }
-    .dot { width: 8px; height: 8px; background: #10b981; border-radius: 50%; animation: pulse 1.5s infinite; }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-    h1 { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
-    p.subtitle { color: var(--muted); font-size: 14px; line-height: 1.5; margin-bottom: 24px; }
-    label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 8px; }
-    .input-wrap { position: relative; margin-bottom: 18px; }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    h1 {
+      font-size: 23px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      margin-bottom: 8px;
+    }
+
+    .lead {
+      font-size: 14px;
+      color: var(--text-muted);
+      line-height: 1.55;
+      margin-bottom: 24px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin-bottom: 8px;
+    }
+
     input {
       width: 100%;
-      padding: 14px 16px;
-      border-radius: 14px;
+      background: var(--bg-base);
       border: 1px solid var(--border);
-      background: rgba(15, 23, 42, 0.9);
-      color: var(--text);
-      font-size: 16px;
-      font-weight: 600;
-      letter-spacing: 0.5px;
-      outline: none;
-      transition: border 0.2s;
-    }
-    input:focus { border-color: var(--primary); }
-    button.btn-primary {
-      width: 100%;
-      padding: 14px;
-      border: none;
-      border-radius: 14px;
-      background: var(--primary);
-      color: #022c22;
+      border-radius: 10px;
+      padding: 13px 15px;
+      color: var(--text-main);
+      font-family: var(--font-mono);
       font-size: 15px;
+      outline: none;
+      margin-bottom: 16px;
+      transition: border-color 0.2s;
+    }
+
+    input:focus {
+      border-color: var(--accent);
+    }
+
+    .btn-submit {
+      width: 100%;
+      background: var(--accent);
+      color: #052e16;
+      border: none;
+      border-radius: 10px;
+      padding: 13px 16px;
+      font-size: 14px;
       font-weight: 700;
       cursor: pointer;
-      transition: all 0.2s;
+      transition: background 0.15s;
     }
-    button.btn-primary:hover { background: var(--primary-hover); transform: translateY(-1px); }
-    button.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
 
-    /* Loading Spinner State */
-    .loader-box {
+    .btn-submit:hover {
+      background: var(--accent-hover);
+    }
+
+    .error-banner {
+      display: none;
+      background: rgba(220, 38, 38, 0.14);
+      border: 1px solid rgba(220, 38, 38, 0.45);
+      color: #fca5a5;
+      font-size: 13px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      line-height: 1.4;
+    }
+
+    .loader-state {
       display: none;
       text-align: center;
-      padding: 28px 10px;
+      padding: 24px 8px;
     }
+
     .spinner {
-      width: 48px;
-      height: 48px;
-      border: 4px solid rgba(16, 185, 129, 0.2);
-      border-top-color: var(--primary);
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
       border-radius: 50%;
-      animation: spin 0.9s linear infinite;
+      animation: spin 0.85s linear infinite;
       margin: 0 auto 16px;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .loader-text { font-size: 15px; font-weight: 600; color: #e2e8f0; }
-    .loader-sub { font-size: 13px; color: var(--muted); margin-top: 6px; }
 
-    /* Pairing Code Result Box */
-    .code-box {
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .loader-state p {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .loader-state span {
+      display: block;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 6px;
+    }
+
+    .result-state {
       display: none;
-      background: rgba(15, 23, 42, 0.95);
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      border-radius: 16px;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      border-radius: 12px;
       padding: 20px;
       text-align: center;
-      margin-top: 10px;
     }
+
+    .code-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+    }
+
     .pair-code {
+      font-family: var(--font-mono);
       font-size: 28px;
-      font-weight: 800;
+      font-weight: 700;
+      color: var(--accent);
       letter-spacing: 4px;
-      color: #34d399;
       margin: 12px 0;
       user-select: all;
     }
-    .timer {
-      font-size: 13px;
-      color: #fbbf24;
-      font-weight: 600;
+
+    .countdown {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #f59e0b;
       margin-bottom: 14px;
     }
+
     .btn-copy {
-      background: rgba(255, 255, 255, 0.1);
-      color: #fff;
+      background: var(--surface-elevated);
+      color: var(--text-main);
       border: 1px solid var(--border);
-      padding: 10px 18px;
-      border-radius: 10px;
+      border-radius: 8px;
+      padding: 9px 16px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
     }
-    .btn-copy:hover { background: rgba(255, 255, 255, 0.18); }
-    .steps {
-      text-align: left;
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 16px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
-      line-height: 1.6;
-    }
-    .error-msg {
-      display: none;
-      background: rgba(239, 68, 68, 0.15);
-      border: 1px solid rgba(239, 68, 68, 0.4);
-      color: #fca5a5;
-      padding: 12px;
-      border-radius: 12px;
-      font-size: 13px;
-      margin-bottom: 16px;
+
+    .btn-copy:hover {
+      border-color: var(--text-muted);
     }
 
-    /* Music Choice Modal */
-    .modal-overlay {
+    .instructions {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      text-align: left;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.65;
+    }
+
+    .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(3, 7, 18, 0.88);
-      backdrop-filter: blur(10px);
+      background: rgba(6, 9, 14, 0.86);
+      backdrop-filter: blur(6px);
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 50;
       padding: 20px;
+      z-index: 100;
     }
-    .modal-card {
-      background: #111827;
-      border: 1px solid var(--border);
-      border-radius: 22px;
-      padding: 28px 24px;
-      max-width: 380px;
-      width: 100%;
-      text-align: center;
-    }
-    .modal-actions { display: flex; gap: 12px; margin-top: 20px; }
-    .modal-actions button { flex: 1; padding: 12px; border-radius: 12px; font-weight: 600; cursor: pointer; border: none; }
-    .btn-yes { background: var(--primary); color: #022c22; }
-    .btn-no { background: rgba(255, 255, 255, 0.08); color: #e2e8f0; }
 
-    /* Floating Music Toggle */
-    .music-pill {
-      position: fixed;
-      top: 16px;
-      right: 16px;
-      background: var(--card);
+    .modal-box {
+      background: var(--surface);
       border: 1px solid var(--border);
-      color: var(--text);
-      padding: 8px 14px;
-      border-radius: 999px;
-      font-size: 12px;
+      border-radius: 14px;
+      padding: 26px 24px;
+      max-width: 370px;
+      width: 100%;
+    }
+
+    .modal-box h2 {
+      font-size: 18px;
+      margin: 12px 0 6px;
+    }
+
+    .modal-box p {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+
+    .modal-btns {
+      display: flex;
+      gap: 10px;
+    }
+
+    .modal-btns button {
+      flex: 1;
+      padding: 11px 12px;
+      border-radius: 8px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      display: none;
-      align-items: center;
-      gap: 6px;
+      border: 1px solid var(--border);
+    }
+
+    .btn-music-yes {
+      background: var(--accent);
+      color: #052e16;
+      border-color: var(--accent) !important;
+    }
+
+    .btn-music-no {
+      background: var(--surface-elevated);
+      color: var(--text-main);
+    }
+
+    footer {
+      text-align: center;
+      padding: 20px;
+      font-size: 12px;
+      color: var(--text-muted);
     }
   </style>
 </head>
 <body>
 
-  <!-- Background Ambient Audio -->
-  <audio id="bgMusic" loop preload="none">
-    <source src="https://pixabay.com" type="audio/mpeg">
-  </audio>
+  <div class="bg-photo"></div>
+  <div class="bg-overlay"></div>
 
-  <button id="musicToggle" class="music-pill" onclick="toggleMusic()">🎵 Music: ON</button>
-
-  <!-- Music Prompt Modal on Entry -->
-  <div id="musicModal" class="modal-overlay">
-    <div class="modal-card">
-      <div style="font-size: 36px; margin-bottom: 10px;">🎧</div>
-      <h2 style="font-size: 19px; margin-bottom: 8px;">Welcome to MROFFLINECONNECT</h2>
-      <p style="font-size: 13px; color: var(--muted); line-height: 1.5;">
-        Would you like to listen to chill background music while linking your WhatsApp account?
-      </p>
-      <div class="modal-actions">
-        <button class="btn-yes" onclick="chooseMusic(true)">🎵 Yes, Play Music</button>
-        <button class="btn-no" onclick="chooseMusic(false)">🔇 No Thanks</button>
+  <div id="musicModal" class="modal-backdrop">
+    <div class="modal-box">
+      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" xmlns="http://w3.org">
+        <rect width="40" height="40" rx="10" fill="#18202c" stroke="#263040" stroke-width="1.5"/>
+        <path d="M10 27V13L15.5 20L21 13V27" stroke="#22c55e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M25 15H30M25 20H29M25 25H30" stroke="#f1f5f9" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <h2>Audio Preference</h2>
+      <p>Play chill lo-fi background music while pairing your WhatsApp device?</p>
+      <div class="modal-btns">
+        <button class="btn-music-yes" onclick="chooseMusic(true)">Play Music</button>
+        <button class="btn-music-no" onclick="chooseMusic(false)">No Music</button>
       </div>
     </div>
   </div>
 
-  <!-- Main Pairing Dashboard -->
-  <div class="container">
-    <div class="badge"><span class="dot"></span> MROFFLINECONNECT MULTI-BOT</div>
-    <h1>Link Your WhatsApp</h1>
-    <p class="subtitle">Connect your account to unlock Auto-Status, Anti-Delete, Anti-View Once, AI Chat, Stickers & Group Tools.</p>
+  <header>
+    <a href="/" class="brand">
+      <svg width="36" height="36" viewBox="0 0 40 40" fill="none" xmlns="http://w3.org">
+        <rect width="40" height="40" rx="9" fill="#121721" stroke="#263040" stroke-width="1.5"/>
+        <path d="M10 27V13L15.5 20L21 13V27" stroke="#22c55e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M25 15H30M25 20H29M25 25H30" stroke="#f1f5f9" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-title">
+        <strong>MR OFFLINE DEV</strong>
+        <span>MROFFLINECONNECT v2</span>
+      </div>
+    </a>
+    <button id="musicToggle" class="music-btn" onclick="toggleMusic()">Music: Off</button>
+  </header>
 
-    <div id="errorBox" class="error-msg"></div>
+  <main>
+    <div class="card">
+      <div class="status-line">
+        <span class="status-dot"></span>
+        <span>Multi-Session Gateway Ready</span>
+      </div>
+              <h1>Link WhatsApp Account</h1>
+      <p class="lead">Enter your phone number in international format to pair your account with MROFFLINECONNECT.</p>
 
-    <!-- Form State -->
-    <form id="pairForm" onsubmit="requestCode(event)">
-      <label for="phoneInput">WhatsApp Number (Format: 254XXXXXXXXX)</label>
-      <div class="input-wrap">
+      <div id="errorBox" class="error-banner"></div>
+
+      <form id="pairForm" onsubmit="requestCode(event)">
+        <label for="phoneInput">Phone Number (254XXXXXXXXX)</label>
         <input id="phoneInput" type="tel" placeholder="254712345678" required pattern="[0-9]{10,15}" />
+        <button type="submit" class="btn-submit" id="submitBtn">Get Pairing Code</button>
+      </form>
+
+      <div id="loaderBox" class="loader-state">
+        <div class="spinner"></div>
+        <p>Just a minute, your code is being generated...</p>
+        <span>Establishing handshake with WhatsApp servers</span>
       </div>
-      <button type="submit" class="btn-primary" id="submitBtn">Generate Pair Code</button>
-    </form>
 
-    <!-- Loading Spinner State -->
-    <div id="loaderBox" class="loader-box">
-      <div class="spinner"></div>
-      <div class="loader-text">Just a minute, your code is being generated...</div>
-      <div class="loader-sub">Connecting securely to WhatsApp servers</div>
-    </div>
+      <div id="codeBox" class="result-state">
+        <div class="code-label">Your 8-Digit Pair Code</div>
+        <div id="pairCodeDisplay" class="pair-code">---- ----</div>
+        <div id="countdownDisplay" class="countdown">Expires in 10:00</div>
+        <button type="button" class="btn-copy" onclick="copyCode()" id="copyBtn">Copy Code</button>
 
-    <!-- Result State -->
-    <div id="codeBox" class="code-box">
-      <div style="font-size: 12px; color: var(--muted); font-weight: 600;">YOUR WHATSAPP PAIRING CODE</div>
-      <div id="pairCodeDisplay" class="pair-code">---- ----</div>
-      <div id="countdownDisplay" class="timer">Expires in 10:00</div>
-      <button type="button" class="btn-copy" onclick="copyCode()" id="copyBtn">📋 Copy Pair Code</button>
-
-      <div class="steps">
-        <strong>How to link:</strong><br>
-        1. Open <b>WhatsApp</b> on your phone.<br>
-        2. Tap <b>Menu (⋮) or Settings → Linked Devices</b>.<br>
-        3. Tap <b>Link a Device → Link with phone number instead</b>.<br>
-        4. Enter the 8-character code above before the timer hits 00:00.
+        <div class="instructions">
+          1. Open <strong>WhatsApp</strong> on your phone.<br>
+          2. Go to <strong>Linked Devices &rarr; Link a Device</strong>.<br>
+          3. Tap <strong>Link with phone number instead</strong> and enter the code above.
+        </div>
       </div>
     </div>
-  </div>
+  </main>
+
+  <footer>
+    Built by <strong>MR OFFLINE DEV</strong> &middot; MROFFLINECONNECT
+  </footer>
 
   <script>
-    const audio = document.getElementById('bgMusic');
     const musicToggle = document.getElementById('musicToggle');
-    let countdownInterval;
+    let audioCtx = null;
+    let musicPlaying = false;
+    let chordTimer = null;
+    let countdownInterval = null;
+
+    function startAmbientMusic() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      if (musicPlaying) return;
+      musicPlaying = true;
+
+      const progression = [
+        { bass: 130.81, notes: [261.63, 329.63, 392.00, 493.88] },
+        { bass: 110.00, notes: [220.00, 261.63, 329.63, 392.00] },
+        { bass: 87.31,  notes: [174.61, 220.00, 261.63, 329.63] },
+        { bass: 98.00,  notes: [196.00, 246.94, 293.66, 392.00] }
+      ];
+      let step = 0;
+
+      const playStep = () => {
+        if (!musicPlaying || !audioCtx) return;
+        const now = audioCtx.currentTime;
+        const current = progression[step % progression.length];
+        step++;
+
+        const bassOsc = audioCtx.createOscillator();
+        const bassGain = audioCtx.createGain();
+        bassOsc.type = 'triangle';
+        bassOsc.frequency.setValueAtTime(current.bass, now);
+        bassGain.gain.setValueAtTime(0.001, now);
+        bassGain.gain.linearRampToValueAtTime(0.22, now + 0.12);
+        bassGain.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
+        bassOsc.connect(bassGain);
+        bassGain.connect(audioCtx.destination);
+        bassOsc.start(now);
+        bassOsc.stop(now + 2.9);
+
+        current.notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          const startAt = now + idx * 0.25;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, startAt);
+
+          gain.gain.setValueAtTime(0.001, startAt);
+          gain.gain.linearRampToValueAtTime(0.14, startAt + 0.18);
+          gain.gain.exponentialRampToValueAtTime(0.001, startAt + 2.6);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(startAt);
+          osc.stop(startAt + 2.7);
+        });
+      };
+
+      playStep();
+      chordTimer = setInterval(playStep, 3000);
+    }
+
+    function stopAmbientMusic() {
+      musicPlaying = false;
+      clearInterval(chordTimer);
+      if (audioCtx && audioCtx.state === 'running') {
+        audioCtx.suspend();
+      }
+    }
 
     function chooseMusic(play) {
       document.getElementById('musicModal').style.display = 'none';
       musicToggle.style.display = 'inline-flex';
       if (play) {
-        audio.volume = 0.35;
-        audio.play().catch(() => {});
-        musicToggle.textContent = '🎵 Music: ON';
+        startAmbientMusic();
+        musicToggle.textContent = 'Music: On';
       } else {
-        musicToggle.textContent = '🔇 Music: OFF';
+        stopAmbientMusic();
+        musicToggle.textContent = 'Music: Off';
       }
     }
 
     function toggleMusic() {
-      if (audio.paused) {
-        audio.play();
-        musicToggle.textContent = '🎵 Music: ON';
+      if (!musicPlaying) {
+        startAmbientMusic();
+        musicToggle.textContent = 'Music: On';
       } else {
-        audio.pause();
-        musicToggle.textContent = '🔇 Music: OFF';
+        stopAmbientMusic();
+        musicToggle.textContent = 'Music: Off';
       }
     }
 
@@ -302,8 +550,8 @@
       const errorBox = document.getElementById('errorBox');
       errorBox.style.display = 'none';
 
-            if (!raw.startsWith('254') || raw.length !== 12) {
-        errorBox.textContent = 'Please enter a valid number in 254XXXXXXXXX format (12 digits, e.g., 254712345678).';
+      if (!raw.startsWith('254') || raw.length !== 12) {
+        errorBox.textContent = 'Enter a valid 12-digit number starting with 254 (e.g. 254712345678).';
         errorBox.style.display = 'block';
         return;
       }
@@ -322,13 +570,13 @@
         document.getElementById('loaderBox').style.display = 'none';
 
         if (!res.ok) {
-          throw new Error(data.error || 'Failed to generate pairing code.');
+          throw new Error(data.error || 'Could not generate pairing code.');
         }
 
         if (data.status === 'already_connected' || data.status === 'connected') {
           document.getElementById('codeBox').style.display = 'block';
-          document.getElementById('pairCodeDisplay').textContent = 'LINKED ✅';
-          document.getElementById('countdownDisplay').textContent = 'Your WhatsApp is already active on MROFFLINECONNECT!';
+          document.getElementById('pairCodeDisplay').textContent = 'LINKED';
+          document.getElementById('countdownDisplay').textContent = 'This WhatsApp account is already active.';
           document.getElementById('copyBtn').style.display = 'none';
           return;
         }
@@ -351,9 +599,9 @@
         const remaining = expiresAt - Date.now();
         if (remaining <= 0) {
           clearInterval(countdownInterval);
-          display.textContent = '⚠️ Code expired! Refresh the page to generate a new code.';
+          display.textContent = 'Code expired. Reload the page to request a new code.';
           display.style.color = '#f87171';
-          document.getElementById('pairCodeDisplay').style.opacity = '0.4';
+          document.getElementById('pairCodeDisplay').style.opacity = '0.35';
           return;
         }
         const mins = String(Math.floor(remaining / 60000)).padStart(2, '0');
@@ -366,8 +614,8 @@
       const code = document.getElementById('pairCodeDisplay').textContent.replace(/-/g, '');
       navigator.clipboard.writeText(code);
       const btn = document.getElementById('copyBtn');
-      btn.textContent = '✅ Copied to Clipboard!';
-      setTimeout(() => { btn.textContent = '📋 Copy Pair Code'; }, 2500);
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy Code'; }, 2000);
     }
   </script>
 </body>
