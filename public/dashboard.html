@@ -46,18 +46,22 @@
         <section class="hero">
           <div class="hero-copy">
             <p class="eyebrow">CONTROL ROOM <span id="todayLabel"></span></p>
-            <h1>Make it work<br><em>your way.</em></h1>
-            <p class="hero-intro">A clear view of your assistant, with the controls you need close at hand.</p>
+            <h1>Bot control.<br><em>Made simple.</em></h1>
+            <p class="hero-intro">The controls you use most, without digging through settings.</p>
           </div>
           <div class="hero-caption"><span class="caption-dot"></span> BUILT BY <strong id="ownerName">mrofflinedev</strong></div>
         </section>
 
-        <nav class="tabs" aria-label="Dashboard sections">
-          <button class="tab active" type="button" data-panel="overview">Overview</button>
-          <button class="tab" type="button" data-panel="automation">Automation</button>
-          <button class="tab" type="button" data-panel="groups">Groups</button>
-          <button class="tab" type="button" data-panel="replies">Auto-replies</button>
-          <button class="tab" type="button" data-panel="profile">Profile</button>
+        <nav class="section-menu" aria-label="Dashboard menu">
+          <label for="sectionSelect">MENU</label>
+          <select id="sectionSelect" aria-controls="panel-overview panel-automation panel-groups panel-replies panel-profile">
+            <option value="overview">Overview</option>
+            <option value="automation">Automation</option>
+            <option value="groups">Groups</option>
+            <option value="replies">Auto-replies</option>
+            <option value="profile">Bot profile</option>
+          </select>
+          <p id="sectionDescription">Connection status and quick controls.</p>
         </nav>
 
         <section id="panel-overview" class="panel">

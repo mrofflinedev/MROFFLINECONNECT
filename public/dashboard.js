@@ -230,12 +230,21 @@ async function loadGroupSettings(groupId) {
   }
 }
 
-document.querySelectorAll('.tab').forEach((tab) => {
-  tab.addEventListener('click', async () => {
-    document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
-    document.querySelectorAll('.panel').forEach((panel) => { panel.hidden = panel.id !== `panel-${tab.dataset.panel}`; });
-    if (tab.dataset.panel === 'groups' && !groupLoaded) await loadGroups();
+const sectionDescriptions = {
+  overview: 'Connection status and quick controls.',
+  automation: 'Switch automatic replies and presence features on or off.',
+  groups: 'Set moderation and welcome messages for your groups.',
+  replies: 'Create and edit keyword-based replies.',
+  profile: 'Update the bot profile and apply its logo.'
+};
+
+document.querySelector('#sectionSelect').addEventListener('change', async (event) => {
+  const section = event.target.value;
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.hidden = panel.id !== `panel-${section}`;
   });
+  document.querySelector('#sectionDescription').textContent = sectionDescriptions[section];
+  if (section === 'groups' && !groupLoaded) await loadGroups();
 });
 
 document.querySelector('#loginForm').addEventListener('submit', async (event) => {

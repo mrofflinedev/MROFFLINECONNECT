@@ -18,8 +18,8 @@ export const generalCommands = [
       };
       const section = sectionAliases[requested] || requested;
       const sections = ['owner', 'automation', 'group', 'media', 'ai'];
-      const groupAdmin = ctx.isOwner || (ctx.isGroup && await isGroupAdmin(ctx));
-      const role = ctx.isOwner ? 'Owner' : groupAdmin ? 'Group admin' : 'Member';
+      const needsGroupRole = !section || section === 'group';
+      const groupAdmin = ctx.isOwner || (ctx.isGroup && needsGroupRole && await isGroupAdmin(ctx));
       let text;
 
       if (!section) {
@@ -29,20 +29,42 @@ export const generalCommands = [
           '🎨 Media',
           '🧠 AI'
         ];
+        const role = ctx.isOwner ? 'Owner' : groupAdmin ? 'Group admin' : 'Member';
         text = [
           `✦ *${config.appName}*`,
           `A WhatsApp assistant by *${config.ownerName}*`,
           `◈ Role: *${role}*  ·  Mode: *${settings.mode}*`,
           `⏱ Uptime: ${formatDuration(Date.now() - startedAt)}`,
           '',
-          '*Choose a menu*',
-          ...available.map((item) => `› ${item}`),
-          '',
-          `Open a section: *${config.prefix}menu owner|automation|group|media|ai*`,
-          `${config.prefix}alive · ${config.prefix}owner · ${config.prefix}jid`,
-          '',
-          `💡 Music/video return search links. Prefix: *${config.prefix}*`
+          `Use the menu below to open a section. Commands start with *${config.prefix}*.`
         ].join('\n');
+        await ctx.sock.sendMessage(ctx.chat, {
+          image: await getBrandImage(),
+          caption: text
+        }, { quoted: ctx.msg });
+        await ctx.sock.sendMessage(ctx.chat, {
+          list: {
+            title: `${config.appName} menus`,
+            body: 'Choose a section to see its commands.',
+            buttonText: 'Open menu',
+            footer: 'Select one section',
+            sections: [{
+              title: 'Available sections',
+              rows: available.map((item) => {
+                const sectionId = item.includes('Owner') ? 'owner'
+                  : item.includes('Automation') ? 'automation'
+                    : item.includes('Group') ? 'group'
+                      : item.includes('Media') ? 'media' : 'ai';
+                return {
+                  id: `mroffline-menu:${sectionId}`,
+                  title: item,
+                  description: `${config.prefix}menu ${sectionId}`
+                };
+              })
+            }]
+          }
+        }, { quoted: ctx.msg });
+        return;
       } else if (!sections.includes(section)) {
         return reply(ctx, `Choose: ${config.prefix}menu owner|automation|group|media|ai`);
       } else if ((section === 'owner' || section === 'automation') && !ctx.isOwner) {

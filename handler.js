@@ -73,7 +73,11 @@ async function handleMessage(sock, msg) {
 
   const sender = normalizeJid(msg.key.fromMe ? sock.user?.id || chat : msg.key.participant || chat);
   const isOwner = numberFromJid(sender) === config.ownerNumber;
-  const text = getMessageText(msg.message).trim();
+  const selectedMenuId = msg.message.listResponseMessage?.singleSelectReply?.selectedRowId;
+  const selectedMenu = selectedMenuId?.match(/^mroffline-menu:(owner|automation|group|media|ai)$/);
+  const text = selectedMenu
+    ? `${config.prefix}menu ${selectedMenu[1]}`
+    : getMessageText(msg.message).trim();
   const isGroup = chat.endsWith('@g.us');
   const ctx = {
     sock,

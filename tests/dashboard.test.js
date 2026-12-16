@@ -20,13 +20,13 @@ const dashboardLogs = [];
 const profileChanges = [];
 const groupId = '120363000000000000-123456@g.us';
 
-async function waitForReaction(reactions, emoji) {
+async function waitForItem(items, predicate, description) {
   const deadline = Date.now() + 1500;
   while (Date.now() < deadline) {
-    if (reactions.some((message) => message.react?.text === emoji)) return;
+    if (items.some(predicate)) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  assert.fail(`Expected ${emoji} reaction`);
+  assert.fail(`Expected ${description}`);
 }
 
 mongoose.models.Setting.find = () => ({
@@ -128,7 +128,7 @@ test('phone dashboard, role menus, and command reactions work end to end', async
   assert.equal((await call('/api/session', 'DELETE')).status, 204);
   assert.equal((await call('/api/dashboard')).status, 401);
 
-  let menuPayload;
+  const menuMessages = [];
   const menu = generalCommands.find((command) => command.name === 'menu');
   const menuContext = {
     chat: 'test-chat',
@@ -136,17 +136,19 @@ test('phone dashboard, role menus, and command reactions work end to end', async
     sender: '15557654321@s.whatsapp.net',
     isOwner: false,
     isGroup: false,
-    sock: { sendMessage: async (_chat, message) => { menuPayload = message; } }
+    sock: { sendMessage: async (_chat, message) => { menuMessages.push(message); } }
   };
   await menu.execute(menuContext, []);
-  assert.match(menuPayload.caption, /Role: \*Member\*/);
-  assert.doesNotMatch(menuPayload.caption, /👑 Owner/);
-  assert.match(menuPayload.caption, /🎨 Media/);
-  assert.match(menuPayload.caption, /🧠 AI/);
+  const memberList = menuMessages.find((message) => message.list);
+  assert.ok(memberList);
+  assert.deepEqual(memberList.list.sections[0].rows.map((row) => row.id), [
+    'mroffline-menu:media',
+    'mroffline-menu:ai'
+  ]);
+  assert.match(menuMessages[0].caption, /Role: \*Member\*/);
   await menu.execute({ ...menuContext, isOwner: true }, []);
-  for (const label of ['👑 Owner', '⚡ Automation', '🛡️ Group admin', '🎨 Media', '🧠 AI']) {
-    assert.ok(menuPayload.caption.includes(label));
-  }
+  const ownerList = menuMessages.filter((message) => message.list).at(-1);
+  assert.equal(ownerList.list.sections[0].rows.length, 5);
   await menu.execute({
     ...menuContext,
     isGroup: true,
@@ -157,8 +159,8 @@ test('phone dashboard, role menus, and command reactions work end to end', async
       })
     }
   }, []);
-  assert.match(menuPayload.caption, /Role: \*Group admin\*/);
-  assert.match(menuPayload.caption, /🛡️ Group admin/);
+  const groupAdminList = menuMessages.filter((message) => message.list).at(-1);
+  assert.ok(groupAdminList.list.sections[0].rows.some((row) => row.id === 'mroffline-menu:group'));
 
   const events = new EventEmitter();
   const reactions = [];
@@ -175,7 +177,7 @@ test('phone dashboard, role menus, and command reactions work end to end', async
       message: { conversation: '.alive' }
     }]
   });
-  await waitForReaction(reactions, '✅');
+  await waitForItem(reactions, (message) => message.react?.text === '✅', 'success reaction');
   events.emit('messages.upsert', {
     type: 'notify',
     messages: [{
@@ -183,6 +185,25 @@ test('phone dashboard, role menus, and command reactions work end to end', async
       message: { conversation: '.setname Someone else' }
     }]
   });
-  await waitForReaction(reactions, '❌');
+  await waitForItem(reactions, (message) => message.react?.text === '❌', 'denied-command reaction');
+  const previousImages = reactions.filter((message) => message.image).length;
+  events.emit('messages.upsert', {
+    type: 'notify',
+    messages: [{
+      key: { remoteJid: '15557654321@s.whatsapp.net', fromMe: false },
+      message: {
+        listResponseMessage: {
+          title: 'AI',
+          singleSelectReply: { selectedRowId: 'mroffline-menu:ai' }
+        }
+      }
+    }]
+  });
+  await waitForItem(
+    reactions,
+    (message) => message.image && message.caption.includes('🧠 *AI*'),
+    'submenu opened from the selected dropdown row'
+  );
+  assert.equal(reactions.filter((message) => message.image).length, previousImages + 1);
   assert.deepEqual(dashboardLogs.length, 1);
 });
