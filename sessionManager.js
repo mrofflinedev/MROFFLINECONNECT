@@ -14,17 +14,14 @@ const activeSockets = new Map();
 const presenceTimers = new Map();
 const expiryTimers = new Map();
 
-// Cache latest WA Web version once so every pairing request uses a valid version instantly
 let cachedVersion = null;
 async function getWaVersion() {
   if (cachedVersion) return cachedVersion;
   try {
     const { version } = await fetchLatestBaileysVersion();
     cachedVersion = version;
-    logger.info({ version }, 'Fetched latest WhatsApp Web version');
     return version;
-  } catch (err) {
-    logger.warn({ err }, 'Could not fetch latest WA version, falling back to default');
+  } catch {
     return undefined;
   }
 }
@@ -35,7 +32,6 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     throw new Error('Invalid phone number format. Use international format e.g. 254712345678');
   }
 
-  // Close any existing socket for this number
   if (activeSockets.has(cleanNumber)) {
     const existing = activeSockets.get(cleanNumber);
     if (existing?.user && !isNewPairing) {
@@ -47,7 +43,6 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     activeSockets.delete(cleanNumber);
   }
 
-  // Wipe stale half-paired credentials when requesting a fresh code
   if (isNewPairing) {
     const tempAuth = await useMultiUserMongoAuthState(cleanNumber);
     await tempAuth.clearSession();
@@ -56,13 +51,16 @@ export async function startSession(phoneNumber, isNewPairing = false) {
   const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
   const version = await getWaVersion();
 
+  // Track pending MongoDB credential writes so 515 reconnects never read stale creds
+  let pendingSave = Promise.resolve();
+
   const sock = makeWASocket({
     ...(version ? { version } : {}),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger)
     },
-    browser: Browsers.macOS('Chrome'),
+    browser: Browsers.ubuntu('Chrome'),
     logger,
     printQRInTerminal: false,
     markOnlineOnConnect: false,
@@ -76,17 +74,14 @@ export async function startSession(phoneNumber, isNewPairing = false) {
   activeSockets.set(cleanNumber, sock);
   attachHandlers(sock);
 
-  sock.ev.on('creds.update', async () => {
-    try {
-      await saveCreds();
-    } catch (err) {
-      logger.error({ err, user: cleanNumber }, 'Failed saving creds');
-    }
+  sock.ev.on('creds.update', () => {
+    pendingSave = pendingSave
+      .then(() => saveCreds())
+      .catch((err) => logger.error({ err, user: cleanNumber }, 'Failed saving creds'));
   });
 
-  // Promise that resolves the exact moment WebSocket enters 'connecting' state
   const readyForPairing = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('WhatsApp server handshake timed out. Try again.')), 20000);
+    const timeout = setTimeout(() => reject(new Error('WhatsApp handshake timed out. Try again.')), 20000);
     const listener = ({ connection, lastDisconnect }) => {
       if (connection === 'connecting' || connection === 'open') {
         clearTimeout(timeout);
@@ -128,10 +123,11 @@ export async function startSession(phoneNumber, isNewPairing = false) {
         return;
       }
 
-      // Immediately reconnect on 515 (restartRequired) right after entering the code on your phone
+      // Wait for MongoDB credential write to finish before reconnecting on 515
+      await pendingSave;
       const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       if (isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber)) {
-        const waitMs = isPairingRestart ? 200 : 2500;
+        const waitMs = isPairingRestart ? 500 : 2500;
         setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
       }
     }
@@ -139,7 +135,7 @@ export async function startSession(phoneNumber, isNewPairing = false) {
 
   if (!state.creds.registered && isNewPairing) {
     await readyForPairing;
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 1500));
     const rawCode = await sock.requestPairingCode(cleanNumber);
     const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
 
