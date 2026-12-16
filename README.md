@@ -1,6 +1,6 @@
 # MROFFLINECONNECT
 
-Welcome! MROFFLINECONNECT is a modular WhatsApp assistant from **mrofflinedev**. It uses Node.js ES modules, Baileys, MongoDB Atlas for authentication/settings persistence, and Express for a Render health check.
+Welcome! MROFFLINECONNECT is a modular WhatsApp assistant from **mrofflinedev**. It uses Node.js ES modules, Baileys, MongoDB Atlas for authentication/settings persistence, and Express for a phone-friendly, password-protected control dashboard.
 
 The bot includes group moderation, configurable welcome messages, status reactions, presence features, keyword and AI replies, profile controls, stickers, TTS, weather, and YouTube search links. **It does not recover View Once media or deleted messages.** Music and video commands provide links to YouTube search results; they do not download media.
 
@@ -13,7 +13,7 @@ The bot includes group moderation, configurable welcome messages, status reactio
 
 ## Run locally
 
-1. Copy `.env.example` to `.env` and set `MONGODB_URI` and `OWNER_NUMBER`.
+1. Copy `.env.example` to `.env` and set `MONGODB_URI`, `OWNER_NUMBER`, and a unique `DASHBOARD_PASSWORD` of at least 16 characters.
 2. Set `PHONE_NUMBER` to your own number in international digits, or set `PAIRING_METHOD=qr`.
 3. Install and start:
 
@@ -45,6 +45,7 @@ MongoDB stores the Baileys credentials and encryption keys as well as bot settin
    - `MONGODB_URI`: Atlas application connection string
    - `OWNER_NUMBER`: your own international phone number, digits only
    - `OWNER_NAME`: contact-card name (optional; defaults to `mrofflinedev`)
+   - `DASHBOARD_PASSWORD`: a unique passphrase of at least 16 characters; required to sign in to the dashboard
    - `PHONE_NUMBER`: the same account number for pairing by code
    - `PAIRING_METHOD`: `code` (or `qr`)
    - `PREFIX`: `.` (optional)
@@ -52,17 +53,17 @@ MongoDB stores the Baileys credentials and encryption keys as well as bot settin
    - `AI_API_KEY`: optional; leave blank to disable AI commands
    - `AI_BASE_URL` and `AI_MODEL`: optional, if using a compatible AI provider
 4. Deploy and open the service logs. Copy the pairing code shown there, then link the account in WhatsApp under **Settings → Linked devices → Link a device → Link with phone number instead**. If using QR, set `PAIRING_METHOD=qr` and scan the QR shown in the logs.
-5. After pairing, verify that `https://YOUR-SERVICE.onrender.com/` returns `MROFFLINECONNECT is Alive!`.
+5. After pairing, open `https://YOUR-SERVICE.onrender.com/` on your phone and sign in with `DASHBOARD_PASSWORD`. The health check remains available at `https://YOUR-SERVICE.onrender.com/health`.
 
 ### 3. Availability and session notes
 
-MongoDB persistence retains authentication state across restarts and deploys; it cannot prevent WhatsApp from logging the device out or guarantee an uninterrupted connection. Render's free Web Services can spin down when idle, so they are not a 24/7 hosting guarantee. An external health monitor may check the `/` route, but should not be treated as a guarantee against sleep, platform limits, or WhatsApp disconnects. Use an always-on plan for continuous availability.
+MongoDB persistence retains authentication state across restarts and deploys; it cannot prevent WhatsApp from logging the device out or guarantee an uninterrupted connection. Dashboard sessions are held in memory, expire after 12 hours, and are cleared on restart. Render's free Web Services can spin down when idle, so they are not a 24/7 hosting guarantee. An external health monitor may check `/health`, but should not be treated as a guarantee against sleep, platform limits, or WhatsApp disconnects. Use an always-on plan for continuous availability.
 
 Do not commit `.env`, pairing codes, MongoDB credentials, or MongoDB auth data. If a number is logged out, inspect logs first; remove only this bot's auth records from MongoDB before pairing again.
 
 ## Commands
 
-Run `.menu` in WhatsApp for the categorized command list. The default mode is `private`; the owner can use `.mode public` to allow general commands to everyone. Profile changes and automation controls remain owner-only. Group administration commands require group-admin permissions, and enforcement actions also require the bot to be a group admin.
+Run `.menu` in WhatsApp for a role-aware guide. Open one of its five submenus with `.menu owner`, `.menu automation`, `.menu group`, `.menu media`, or `.menu ai`. Owner-only menus are hidden from other roles; the group menu is available to group admins. The default mode is `private`; the owner can use `.mode public` to allow general commands to everyone. Profile changes and automation controls remain owner-only. Group administration commands require group-admin permissions, and enforcement actions also require the bot to be a group admin. Recognized commands get a ✅ reaction after handling, or ❌ if they fail or are denied.
 
 Useful commands include:
 
@@ -73,6 +74,6 @@ Useful commands include:
 - Groups: `.antilink`, `.badwords`, `.welcome`, `.setwelcome`, `.kick`, `.add`, `.promote`, `.demote`, `.mute`, `.unmute`, `.tagall`, `.hidetag`, `.revoke`, `.invite`
 - Utilities: `.sticker`, `.toimg`, `.ai`, `.play`, `.video`, `.tts`, `.weather`
 
-The bot includes a custom MR Offline Dev logo. When WhatsApp connects, it applies the logo as the account profile picture; `.menu` also sends it with the illustrated command guide. This replaces the account's existing profile picture. To use a different picture, reply to an image with `.setpp` after the bot connects. Default group greeting: `Welcome @user to {group}! — MROFFLINECONNECT by mrofflinedev`. Set a group-specific message with `.setwelcome`, and optionally configure `WELCOME_IMAGE_URL` in the Render environment.
+The phone dashboard manages global automation toggles, keyword replies, per-group moderation and welcome settings, and WhatsApp profile details. It also lets you re-apply the branded logo to the WhatsApp profile. Dashboard login is disabled until a unique `DASHBOARD_PASSWORD` (at least 16 characters) is set. The dashboard has an original coding-workspace illustration and serves the project's custom MR Offline Dev logo. When WhatsApp connects, the logo is applied as the account profile picture; `.menu` also sends it with the illustrated command guide. This replaces the account's existing profile picture. To use a different picture, reply to an image with `.setpp` after the bot connects. Default group greeting: `Welcome @user to {group}! — MROFFLINECONNECT by mrofflinedev`. Set a group-specific message with `.setwelcome`, and optionally configure `WELCOME_IMAGE_URL` in the Render environment.
 
 Use `.settings` to list saved preferences and their current values. Set one with `.settings <name> on|off`, for example `.settings autotyping on`; use `.settings mode public|private` for command access. Typing and recording presence are shown to the person or group while the bot handles an incoming message, then cleared after its response. The two presence modes are mutually exclusive, so enabling one disables the other. Settings are persisted in MongoDB.

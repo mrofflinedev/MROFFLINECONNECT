@@ -111,7 +111,13 @@ async function handleMessage(sock, msg) {
       // Handle .vv command directly
       if (cmdName === 'vv') {
         if (currentSettings.mode === 'private' && !isOwner) return;
-        await handleVVCommand(sock, msg);
+        try {
+          await handleVVCommand(sock, msg);
+          await reactToCommand(sock, msg, '✅');
+        } catch (error) {
+          await reactToCommand(sock, msg, '❌');
+          throw error;
+        }
         return;
       }
 
@@ -120,19 +126,30 @@ async function handleMessage(sock, msg) {
 
       const settings = currentSettings;
       if (settings.mode === 'private' && !isOwner) return;
-      if (command.ownerOnly && !isOwner) return reply(ctx, 'This command is available to the bot owner only.');
-      if (command.groupOnly && !isGroup) return reply(ctx, 'This command can only be used in a group.');
+      if (command.ownerOnly && !isOwner) {
+        await reactToCommand(sock, msg, '❌');
+        return reply(ctx, 'This command is available to the bot owner only.');
+      }
+      if (command.groupOnly && !isGroup) {
+        await reactToCommand(sock, msg, '❌');
+        return reply(ctx, 'This command can only be used in a group.');
+      }
 
       if (command.groupAdmin) {
         ctx.groupMetadata = await sock.groupMetadata(chat);
         const participant = ctx.groupMetadata.participants.find((item) => normalizeJid(item.id) === sender);
-        if (!isOwner && !participant?.admin) return reply(ctx, 'Only group admins can use this command.');
+        if (!isOwner && !participant?.admin) {
+          await reactToCommand(sock, msg, '❌');
+          return reply(ctx, 'Only group admins can use this command.');
+        }
       }
 
       try {
         await command.execute(ctx, args);
+        await reactToCommand(sock, msg, '✅');
       } catch (error) {
         logger.error({ err: error, command: command.name }, 'Command execution failed');
+        await reactToCommand(sock, msg, '❌');
         await reply(ctx, `Could not complete .${command.name}: ${error.message.slice(0, 200)}`);
       }
       return;
@@ -180,6 +197,16 @@ async function handleMessage(sock, msg) {
         logger.warn({ err: error }, 'Could not pause incoming presence');
       }
     }
+  }
+}
+
+async function reactToCommand(sock, msg, emoji) {
+  try {
+    await sock.sendMessage(msg.key.remoteJid, {
+      react: { text: emoji, key: msg.key }
+    });
+  } catch (error) {
+    logger.warn({ err: error }, 'Could not react to command');
   }
 }
 

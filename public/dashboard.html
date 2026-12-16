@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f2ed">
+    <title>MROFFLINECONNECT · Control room</title>
+    <link rel="icon" href="/brand.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/dashboard-assets/dashboard.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="MROFFLINECONNECT home">
+        <img src="/brand.svg" alt="" width="44" height="44">
+        <span><strong>MR OFFLINE DEV</strong><small>BOT CONTROL ROOM</small></span>
+      </a>
+      <div class="topbar-right">
+        <span id="connectionBadge" class="connection-badge"><i></i><span>Checking connection</span></span>
+        <button id="logoutButton" class="quiet-button" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="loginView" class="login-layout" hidden>
+        <div class="login-card">
+          <img class="login-logo" src="/brand.svg" alt="MR Offline Dev logo" width="78" height="78">
+          <p class="eyebrow">YOUR BOT, YOUR RULES</p>
+          <h1>Good to have<br>you back.</h1>
+          <p class="muted">Sign in to manage MROFFLINECONNECT settings, groups, and profile from your phone.</p>
+          <form id="loginForm">
+            <label for="passwordInput">Dashboard password</label>
+            <input id="passwordInput" name="password" type="password" autocomplete="current-password" required>
+            <button class="primary-button wide-button" type="submit">Open control room <span aria-hidden="true">→</span></button>
+          </form>
+          <p id="loginMessage" class="form-message" role="status"></p>
+          <p class="small-note">Private access · Session expires after 12 hours</p>
+        </div>
+        <aside class="login-note">
+          <span class="note-rule"></span>
+          <p>BUILT FOR THE WORK BEHIND THE CHAT</p>
+          <h2>One calm place<br>to keep things<br>running smoothly.</h2>
+        </aside>
+      </section>
+
+      <section id="dashboardView" hidden>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">CONTROL ROOM <span id="todayLabel"></span></p>
+            <h1>Make it work<br><em>your way.</em></h1>
+            <p class="hero-intro">A clear view of your assistant, with the controls you need close at hand.</p>
+          </div>
+          <div class="hero-caption"><span class="caption-dot"></span> BUILT BY <strong id="ownerName">mrofflinedev</strong></div>
+        </section>
+
+        <nav class="tabs" aria-label="Dashboard sections">
+          <button class="tab active" type="button" data-panel="overview">Overview</button>
+          <button class="tab" type="button" data-panel="automation">Automation</button>
+          <button class="tab" type="button" data-panel="groups">Groups</button>
+          <button class="tab" type="button" data-panel="replies">Auto-replies</button>
+          <button class="tab" type="button" data-panel="profile">Profile</button>
+        </nav>
+
+        <section id="panel-overview" class="panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">AT A GLANCE</p><h2>The essentials.</h2></div>
+            <button class="text-button" id="refreshButton" type="button">Refresh status ↻</button>
+          </div>
+          <div class="overview-grid">
+            <article class="info-card connection-card">
+              <span class="card-icon">◉</span>
+              <p class="eyebrow">WHATSAPP</p>
+              <h3 id="connectionTitle">Checking…</h3>
+              <p id="connectionDetail" class="muted">Looking for the linked device.</p>
+            </article>
+            <article class="info-card">
+              <span class="card-icon">⌘</span>
+              <p class="eyebrow">ACCESS MODE</p>
+              <label class="sr-only" for="modeSelect">Command access mode</label>
+              <select id="modeSelect" class="large-select" data-setting="mode">
+                <option value="private">Private</option>
+                <option value="public">Public</option>
+              </select>
+              <p class="muted">Choose who can use general commands.</p>
+            </article>
+            <article class="info-card">
+              <span class="card-icon">✳</span>
+              <p class="eyebrow">ACTIVE AUTOMATIONS</p>
+              <h3 id="activeCount">0 running</h3>
+              <p class="muted">Fine-tune each one in Automation.</p>
+            </article>
+          </div>
+          <div class="section-heading compact-heading">
+            <div><p class="eyebrow">QUICK CONTROLS</p><h2>Small switches. Big difference.</h2></div>
+          </div>
+          <div id="quickToggles" class="toggle-grid"></div>
+        </section>
+
+        <section id="panel-automation" class="panel" hidden>
+          <div class="section-heading">
+            <div><p class="eyebrow">OWNER CONTROLS</p><h2>Automation, on your terms.</h2></div>
+          </div>
+          <div id="automationToggles" class="toggle-grid"></div>
+          <div class="form-grid settings-extra">
+            <article class="info-card">
+              <p class="eyebrow">REACTIONS</p>
+              <h3>Status reaction</h3>
+              <p class="muted">Choose the emoji used by auto-like.</p>
+              <div class="inline-form">
+                <label class="sr-only" for="reactionEmoji">Reaction emoji</label>
+                <input id="reactionEmoji" maxlength="16" type="text" placeholder="💚">
+                <button id="saveEmojiButton" class="secondary-button" type="button">Save</button>
+              </div>
+            </article>
+            <article class="info-card">
+              <p class="eyebrow">AWAY MESSAGE</p>
+              <h3>Let people know</h3>
+              <p class="muted">Sent in direct messages while away mode is on.</p>
+              <label class="sr-only" for="awayMessage">Away message</label>
+              <textarea id="awayMessage" maxlength="500" rows="3"></textarea>
+              <button id="saveAwayButton" class="secondary-button" type="button">Save message</button>
+            </article>
+          </div>
+          <p id="aiNotice" class="notice" hidden>AI is not configured yet. Add <code>AI_API_KEY</code> to the deployment environment to turn it on.</p>
+        </section>
+
+        <section id="panel-groups" class="panel" hidden>
+          <div class="section-heading">
+            <div><p class="eyebrow">GROUP SETTINGS</p><h2>Keep each room in shape.</h2></div>
+          </div>
+          <article class="settings-card group-card">
+            <label for="groupSelect">Choose a group</label>
+            <select id="groupSelect"><option value="">Loading groups…</option></select>
+            <p id="groupHelp" class="muted">Settings apply only to groups this bot is currently in.</p>
+            <div id="groupFields" hidden>
+              <div class="form-grid">
+                <div>
+                  <label for="antiLinkSelect">Link moderation</label>
+                  <select id="antiLinkSelect">
+                    <option value="off">Off</option>
+                    <option value="warn">Warn (remove after 3 warnings)</option>
+                    <option value="kick">Remove on link</option>
+                  </select>
+                </div>
+                <label class="switch-row">
+                  <span><strong>Welcome new members</strong><small>Greet people when they join.</small></span>
+                  <input id="welcomeEnabled" type="checkbox">
+                  <span class="switch" aria-hidden="true"></span>
+                </label>
+              </div>
+              <label for="welcomeText">Welcome message <small>Use @user and {group} as placeholders.</small></label>
+              <textarea id="welcomeText" maxlength="500" rows="3"></textarea>
+              <label for="badWords">Blocked words <small>One word or phrase per line, up to 100.</small></label>
+              <textarea id="badWords" rows="5" placeholder="Add one phrase per line"></textarea>
+              <button id="saveGroupButton" class="primary-button" type="button">Save group settings</button>
+            </div>
+          </article>
+        </section>
+
+        <section id="panel-replies" class="panel" hidden>
+          <div class="section-heading">
+            <div><p class="eyebrow">KEYWORD RESPONSES</p><h2>A good answer, ready on time.</h2></div>
+            <button id="addReplyButton" class="secondary-button" type="button">＋ Add reply</button>
+          </div>
+          <div id="replyList" class="reply-list"></div>
+        </section>
+
+        <section id="panel-profile" class="panel" hidden>
+          <div class="section-heading">
+            <div><p class="eyebrow">BOT IDENTITY</p><h2>Make it unmistakably yours.</h2></div>
+          </div>
+          <article class="settings-card profile-card">
+            <div class="profile-brand">
+              <img src="/brand.svg" alt="MR Offline Dev logo" width="84" height="84">
+              <div><p class="eyebrow">CURRENT BRAND</p><h3>MR Offline Dev</h3><p class="muted">The logo used in your bot profile and menus.</p></div>
+            </div>
+            <button id="applyLogoButton" class="secondary-button" type="button">Apply logo to WhatsApp profile</button>
+            <div class="form-grid profile-fields">
+              <div>
+                <label for="profileName">WhatsApp profile name</label>
+                <input id="profileName" maxlength="25" type="text">
+              </div>
+              <div>
+                <label for="profileAbout">About</label>
+                <input id="profileAbout" maxlength="139" type="text">
+              </div>
+            </div>
+            <button id="saveProfileButton" class="primary-button" type="button">Save profile details</button>
+          </article>
+        </section>
+        <footer class="footer"><span>Made for the people behind the messages.</span><span>MROFFLINECONNECT <span aria-hidden="true">·</span> <span id="footerYear"></span></span></footer>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/dashboard-assets/dashboard.js"></script>
+  </body>
+</html>

@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check handler.js && node --check database.js && node --check config.js && for f in commands/*.js utils/*.js; do node --check \"$f\" || exit 1; done"
+    "test": "node --test",
+    "check": "node --check index.js && node --check handler.js && node --check database.js && node --check config.js && node --check dashboard.js && node --check public/dashboard.js && for f in commands/*.js utils/*.js; do node --check \"$f\" || exit 1; done"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "7.2.3",

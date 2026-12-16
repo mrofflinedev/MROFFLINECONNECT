@@ -78,6 +78,17 @@ export async function setSetting(key, value) {
   return value;
 }
 
+export async function setSettings(settings) {
+  const operations = Object.entries(settings).map(([key, value]) => ({
+    updateOne: {
+      filter: { _id: key },
+      update: { $set: { value } },
+      upsert: true
+    }
+  }));
+  if (operations.length) await Setting.bulkWrite(operations, { ordered: true });
+}
+
 export async function getAllSettings() {
   const stored = await Setting.find().lean();
   return { ...defaults, ...Object.fromEntries(stored.map(({ _id, value }) => [_id, value])) };

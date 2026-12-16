@@ -27,7 +27,8 @@ export const config = Object.freeze({
   aiApiKey: process.env.AI_API_KEY || '',
   aiBaseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1/chat/completions',
   aiModel: process.env.AI_MODEL || 'llama-3.3-70b-versatile',
-  welcomeImageUrl: process.env.WELCOME_IMAGE_URL || ''
+  welcomeImageUrl: process.env.WELCOME_IMAGE_URL || '',
+  dashboardPassword: process.env.DASHBOARD_PASSWORD || ''
 });
 
 if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {

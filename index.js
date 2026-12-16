@@ -9,16 +9,12 @@ import { config } from './config.js';
 import { connectDatabase, getAllSettings, useMongoAuthState } from './database.js';
 import { attachHandlers, maintainPresence } from './handler.js';
 import { getBrandImage } from './utils/branding.js';
+import { attachDashboard } from './dashboard.js';
 
 const logger = pino({ level: config.logLevel });
 const app = express();
 app.disable('x-powered-by');
-app.get('/', (_request, response) => response.status(200).send('MROFFLINECONNECT is Alive!'));
 app.get('/health', (_request, response) => response.status(200).json({ status: 'ok' }));
-
-const server = app.listen(config.port, '0.0.0.0', () => {
-  logger.info({ port: config.port }, 'Health-check server listening');
-});
 
 let activeSocket;
 let reconnectTimer;
@@ -26,6 +22,12 @@ let presenceTimer;
 let shuttingDown = false;
 let pairingRequested = false;
 let profilePictureUpdated = false;
+
+attachDashboard(app, { getSocket: () => activeSocket, logger });
+
+const server = app.listen(config.port, '0.0.0.0', () => {
+  logger.info({ port: config.port }, 'Health-check and dashboard server listening');
+});
 
 async function requestPairingCodeWithRetry(sock, state) {
   if (pairingRequested) return;

@@ -1,7 +1,6 @@
-import os from 'node:os';
 import { config } from '../config.js';
 import { getAllSettings, setSetting } from '../database.js';
-import { reply } from '../utils/messages.js';
+import { normalizeJid, reply } from '../utils/messages.js';
 import { getBrandImage } from '../utils/branding.js';
 
 const startedAt = Date.now();
@@ -10,36 +9,50 @@ export const generalCommands = [
   {
     name: 'menu',
     aliases: ['help'],
-    async execute(ctx) {
+    async execute(ctx, args) {
       const settings = await getAllSettings();
-      const status = (key) => settings[key] ? '🟢 ON' : '⚪ OFF';
-      const text = [
-        `✦ *${config.appName}*`,
-        `By *${config.ownerName}*  ·  ${settings.mode} mode  ·  ⏱ ${formatDuration(Date.now() - startedAt)}`,
-        `🧠 ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB RAM`,
-        '',
-        `✨ *START HERE* · ${config.prefix}menu · ${config.prefix}alive · ${config.prefix}owner`,
-        `${config.prefix}mode public|private · ${config.prefix}jid`,
-        '',
-        `👑 *OWNER* · ${config.prefix}settings · ${config.prefix}setpp (reply image)`,
-        `${config.prefix}setname · ${config.prefix}setbio · ${config.prefix}block · ${config.prefix}unblock`,
-        '',
-        `⚡ *AUTOMATION · OWNER* · ${config.prefix}autostatus · ${config.prefix}autolike [emoji]`,
-        `${config.prefix}alwaysonline · ${config.prefix}autotyping · ${config.prefix}autorecording`,
-        `${config.prefix}autoreply · ${config.prefix}aichat · ${config.prefix}away [message|off]`,
-        `${config.prefix}autoreplyadd trigger|reply · ${config.prefix}autoreplydel trigger`,
-        '',
-        `🛡️ *GROUP ADMINS* · ${config.prefix}antilink · ${config.prefix}badwords · ${config.prefix}welcome`,
-        `${config.prefix}setwelcome · ${config.prefix}kick · ${config.prefix}add · ${config.prefix}promote`,
-        `${config.prefix}demote · ${config.prefix}mute · ${config.prefix}unmute · ${config.prefix}tagall`,
-        `${config.prefix}hidetag · ${config.prefix}revoke · ${config.prefix}invite`,
-        '',
-        `🎨 *MEDIA* · ${config.prefix}sticker/${config.prefix}s · ${config.prefix}toimg · ${config.prefix}ai/${config.prefix}gpt`,
-        `${config.prefix}play/${config.prefix}song · ${config.prefix}video · ${config.prefix}tts · ${config.prefix}weather`,
-        '',
-        `📡 *LIVE* · Status ${status('autostatus')} · Likes ${status('autolike')} · AI ${status('aichat')}`,
-        `💡 Prefix: *${config.prefix}* · Music/video return search links, not downloads.`
-      ].join('\n');
+      const requested = args.join(' ').trim().toLowerCase();
+      const sectionAliases = {
+        'group admin': 'group',
+        groupadmin: 'group'
+      };
+      const section = sectionAliases[requested] || requested;
+      const sections = ['owner', 'automation', 'group', 'media', 'ai'];
+      const groupAdmin = ctx.isOwner || (ctx.isGroup && await isGroupAdmin(ctx));
+      const role = ctx.isOwner ? 'Owner' : groupAdmin ? 'Group admin' : 'Member';
+      let text;
+
+      if (!section) {
+        const available = [
+          ...(ctx.isOwner ? ['👑 Owner', '⚡ Automation'] : []),
+          ...(groupAdmin ? ['🛡️ Group admin'] : []),
+          '🎨 Media',
+          '🧠 AI'
+        ];
+        text = [
+          `✦ *${config.appName}*`,
+          `A WhatsApp assistant by *${config.ownerName}*`,
+          `◈ Role: *${role}*  ·  Mode: *${settings.mode}*`,
+          `⏱ Uptime: ${formatDuration(Date.now() - startedAt)}`,
+          '',
+          '*Choose a menu*',
+          ...available.map((item) => `› ${item}`),
+          '',
+          `Open a section: *${config.prefix}menu owner|automation|group|media|ai*`,
+          `${config.prefix}alive · ${config.prefix}owner · ${config.prefix}jid`,
+          '',
+          `💡 Music/video return search links. Prefix: *${config.prefix}*`
+        ].join('\n');
+      } else if (!sections.includes(section)) {
+        return reply(ctx, `Choose: ${config.prefix}menu owner|automation|group|media|ai`);
+      } else if ((section === 'owner' || section === 'automation') && !ctx.isOwner) {
+        return reply(ctx, '🔒 This menu is available to the bot owner only.');
+      } else if (section === 'group' && !groupAdmin) {
+        return reply(ctx, '🔒 The group menu is available to group admins.');
+      } else {
+        text = buildSubmenu(section);
+      }
+
       await ctx.sock.sendMessage(ctx.chat, {
         image: await getBrandImage(),
         caption: text
@@ -109,6 +122,65 @@ export const generalCommands = [
     }
   }
 ];
+
+function buildSubmenu(section) {
+  const prefix = config.prefix;
+  const menus = {
+    owner: [
+      '👑 *OWNER · ACCOUNT*',
+      `${prefix}settings · ${prefix}mode public|private`,
+      `${prefix}setpp (reply to an image) · ${prefix}setname`,
+      `${prefix}setbio · ${prefix}block · ${prefix}unblock`,
+      '',
+      'Profile, access mode, and account controls are owner-only.'
+    ],
+    automation: [
+      '⚡ *AUTOMATION · OWNER*',
+      `${prefix}autostatus on|off · ${prefix}autolike on|off [emoji]`,
+      `${prefix}alwaysonline on|off · ${prefix}autotyping on|off`,
+      `${prefix}autorecording on|off · ${prefix}autoreply on|off`,
+      `${prefix}aichat on|off · ${prefix}away [message|off]`,
+      `${prefix}autoreplyadd trigger|reply · ${prefix}autoreplydel trigger`,
+      '',
+      `Full settings: ${prefix}settings`
+    ],
+    group: [
+      '🛡️ *GROUP ADMIN*',
+      `${prefix}antilink off|warn|kick · ${prefix}badwords add|remove|list`,
+      `${prefix}welcome on|off · ${prefix}setwelcome text`,
+      `${prefix}kick · ${prefix}add · ${prefix}promote · ${prefix}demote`,
+      `${prefix}mute · ${prefix}unmute · ${prefix}tagall · ${prefix}hidetag`,
+      `${prefix}revoke · ${prefix}invite`,
+      '',
+      'Moderation actions require the bot to be a group admin.'
+    ],
+    media: [
+      '🎨 *MEDIA & TOOLS*',
+      `${prefix}sticker / ${prefix}s (reply to an image or clip)`,
+      `${prefix}toimg (reply to a sticker) · ${prefix}tts text`,
+      `${prefix}play search terms · ${prefix}song search terms`,
+      `${prefix}video search terms · ${prefix}weather city`,
+      '',
+      'Music and video open YouTube search results; no media is downloaded.'
+    ],
+    ai: [
+      '🧠 *AI*',
+      `${prefix}ai your question · ${prefix}gpt your question`,
+      `${prefix}aichat on|off (owner · automatic replies)`,
+      '',
+      'AI commands need an AI_API_KEY configured by the bot owner.'
+    ]
+  };
+  return menus[section].join('\n');
+}
+
+async function isGroupAdmin(ctx) {
+  const metadata = ctx.groupMetadata || await ctx.sock.groupMetadata(ctx.chat);
+  const participant = metadata.participants.find((item) =>
+    normalizeJid(item.id) === normalizeJid(ctx.sender)
+  );
+  return Boolean(participant?.admin);
+}
 
 function formatDuration(ms) {
   const seconds = Math.floor(ms / 1000);
