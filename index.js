@@ -25,6 +25,35 @@ let presenceTimer;
 let shuttingDown = false;
 let pairingRequested = false;
 
+async function requestPairingCodeWithRetry(sock, state) {
+  if (pairingRequested) return;
+  if (state.creds.registered) return;
+  if (config.pairingMethod !== 'code') return;
+  if (!config.phoneNumber) {
+    logger.warn('PHONE_NUMBER is empty; set PAIRING_METHOD=qr or provide PHONE_NUMBER for pairing code.');
+    return;
+  }
+
+  pairingRequested = true;
+
+  // Wait for socket to be ready before asking WhatsApp
+  await new Promise((r) => setTimeout(r, 3000));
+
+  // Clean number: 2547..., no +, no spaces
+  const cleanNumber = String(config.phoneNumber).replace(/[^0-9]/g, '');
+  logger.info({ phoneNumber: cleanNumber }, 'Requesting pairing code...');
+
+  try {
+    const code = await sock.requestPairingCode(cleanNumber);
+    logger.info(`Pairing code: ${code}`);
+    logger.info('On your phone, open WhatsApp > Linked devices > Link a device > Link with phone number instead.');
+    logger.info('Enter the code fast - it expires in about 30 seconds.');
+  } catch (error) {
+    logger.error({ err: error }, 'Pairing code request failed, will retry on next reconnect');
+    pairingRequested = false; // allow retry on next connection.update / reconnect
+  }
+}
+
 async function startWhatsApp() {
   if (shuttingDown) return;
   const { state, saveCreds } = await useMongoAuthState();
@@ -47,6 +76,12 @@ async function startWhatsApp() {
     if (qr && config.pairingMethod === 'qr') {
       logger.info('Scan this QR code from WhatsApp > Linked devices > Link a device:');
       qrcode.generate(qr, { small: true });
+    }
+
+    // FIX: Only ask for pairing code AFTER WhatsApp starts connecting
+    // NOT immediately after makeWASocket - that caused 428 Connection Closed
+    if (connection === 'connecting') {
+      await requestPairingCodeWithRetry(sock, state);
     }
 
     if (connection === 'open') {
@@ -80,17 +115,6 @@ async function startWhatsApp() {
       }
     }
   });
-
-  if (!state.creds.registered && !pairingRequested) {
-    if (config.pairingMethod === 'code' && config.phoneNumber) {
-      pairingRequested = true;
-      const code = await sock.requestPairingCode(config.phoneNumber);
-      logger.info(`Pairing code: ${code}`);
-      logger.info('On your phone, open WhatsApp > Linked devices > Link a device > Link with phone number instead.');
-    } else if (config.pairingMethod === 'code') {
-      logger.warn('PHONE_NUMBER is empty; set PAIRING_METHOD=qr or provide PHONE_NUMBER for pairing code.');
-    }
-  }
 }
 
 async function shutdown(signal) {
@@ -113,7 +137,13 @@ try {
   await getAllSettings();
   await startWhatsApp();
 } catch (error) {
-  logger.fatal({ err: error }, 'Application startup failed');
-  process.exitCode = 1;
-  server.close();
-}
+  // FIX: Don't kill the whole app if WhatsApp pairing fails once.
+  // Keep health server alive so Render doesn't send 502, and let reconnect retry.
+  logger.error({ err: error }, 'Startup error, health server stays alive, will retry WhatsApp');
+  if (!shuttingDown) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      startWhatsApp().catch((e) => logger.error({ err: e }, 'Reconnect failed'));
+    }, 5000);
+  }
+    }
