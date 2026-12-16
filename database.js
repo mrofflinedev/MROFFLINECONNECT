@@ -31,10 +31,18 @@ const warningSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 }, { versionKey: false });
 
+const multiSessionSchema = new mongoose.Schema({
+  sessionId: { type: String, required: true, index: true },
+  keyId: { type: String, required: true },
+  data: { type: String, required: true }
+}, { versionKey: false });
+multiSessionSchema.index({ sessionId: 1, keyId: 1 }, { unique: true });
+
 const AuthDocument = mongoose.model('AuthDocument', authSchema);
 const Setting = mongoose.model('Setting', settingSchema);
 const GroupConfig = mongoose.model('GroupConfig', groupSchema);
 const Warning = mongoose.model('Warning', warningSchema);
+const MultiSession = mongoose.models.MultiSession || mongoose.model('MultiSession', multiSessionSchema);
 
 export async function connectDatabase() {
   await mongoose.connect(config.mongoUri, {
@@ -45,7 +53,8 @@ export async function connectDatabase() {
     AuthDocument.init(),
     Setting.init(),
     GroupConfig.init(),
-    Warning.init()
+    Warning.init(),
+    MultiSession.init()
   ]);
 }
 
@@ -234,18 +243,6 @@ export async function useMongoAuthState() {
     }
   };
 }
-import mongoose from 'mongoose';
-import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
-
-// Schema to store separate Baileys sessions per phone number
-const multiSessionSchema = new mongoose.Schema({
-  sessionId: { type: String, required: true, index: true },
-  keyId: { type: String, required: true },
-  data: { type: String, required: true }
-});
-multiSessionSchema.index({ sessionId: 1, keyId: 1 }, { unique: true });
-
-const MultiSession = mongoose.models.MultiSession || mongoose.model('MultiSession', multiSessionSchema);
 
 export async function useMultiUserMongoAuthState(sessionId) {
   const writeData = async (data, keyId) => {
