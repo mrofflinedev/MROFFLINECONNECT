@@ -8,6 +8,7 @@ import makeWASocket, {
 import { config } from './config.js';
 import { connectDatabase, getAllSettings, useMongoAuthState } from './database.js';
 import { attachHandlers, maintainPresence } from './handler.js';
+import { getBrandImage } from './utils/branding.js';
 
 const logger = pino({ level: config.logLevel });
 const app = express();
@@ -24,6 +25,7 @@ let reconnectTimer;
 let presenceTimer;
 let shuttingDown = false;
 let pairingRequested = false;
+let profilePictureUpdated = false;
 
 async function requestPairingCodeWithRetry(sock, state) {
   if (pairingRequested) return;
@@ -87,6 +89,15 @@ async function startWhatsApp() {
     if (connection === 'open') {
       pairingRequested = false;
       logger.info({ user: sock.user?.id }, 'WhatsApp connection established');
+      if (!profilePictureUpdated) {
+        try {
+          await sock.updateProfilePicture(sock.user.id, await getBrandImage());
+          profilePictureUpdated = true;
+          logger.info('Branded MR Offline Dev profile picture applied');
+        } catch (error) {
+          logger.error({ err: error }, 'Failed to apply the branded profile picture');
+        }
+      }
       clearInterval(presenceTimer);
       presenceTimer = setInterval(() => {
         maintainPresence(sock).catch((error) => logger.warn({ err: error }, 'Presence update failed'));

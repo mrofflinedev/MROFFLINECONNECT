@@ -2,6 +2,7 @@ import os from 'node:os';
 import { config } from '../config.js';
 import { getAllSettings, setSetting } from '../database.js';
 import { reply } from '../utils/messages.js';
+import { getBrandImage } from '../utils/branding.js';
 
 const startedAt = Date.now();
 
@@ -11,42 +12,38 @@ export const generalCommands = [
     aliases: ['help'],
     async execute(ctx) {
       const settings = await getAllSettings();
-      const status = (key) => settings[key] ? 'ON' : 'OFF';
+      const status = (key) => settings[key] ? '🟢 ON' : '⚪ OFF';
       const text = [
-        `╭─「 *${config.appName}* 」`,
-        `│ A welcoming assistant from *${config.ownerName}*`,
-        `│ Uptime: ${formatDuration(Date.now() - startedAt)}`,
-        `│ Mode: ${settings.mode}`,
-        `│ RAM: ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB`,
-        '╰────────────────',
+        `✦ *${config.appName}*`,
+        `By *${config.ownerName}*  ·  ${settings.mode} mode  ·  ⏱ ${formatDuration(Date.now() - startedAt)}`,
+        `🧠 ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB RAM`,
         '',
-        '*General*',
-        '`.menu` `.alive` `.ping` `.owner` `.jid` `.mode public|private`',
+        `✨ *START HERE* · ${config.prefix}menu · ${config.prefix}alive · ${config.prefix}owner`,
+        `${config.prefix}mode public|private · ${config.prefix}jid`,
         '',
-        '*Account (owner)*',
-        '`.setpp` (reply to image) `.setname` `.setbio` `.block` `.unblock`',
+        `👑 *OWNER* · ${config.prefix}settings · ${config.prefix}setpp (reply image)`,
+        `${config.prefix}setname · ${config.prefix}setbio · ${config.prefix}block · ${config.prefix}unblock`,
         '',
-        '*Automation (owner)*',
-        '`.settings` — show or change preferences',
-        '`.autostatus on|off` `.autolike on|off [emoji]` `.alwaysonline on|off`',
-        '`.autotyping on|off` `.autorecording on|off` `.autoreply on|off`',
-        '`.aichat on|off` `.away [message|off]`',
-        '`.autoreplyadd trigger|reply` `.autoreplydel trigger`',
+        `⚡ *AUTOMATION · OWNER* · ${config.prefix}autostatus · ${config.prefix}autolike [emoji]`,
+        `${config.prefix}alwaysonline · ${config.prefix}autotyping · ${config.prefix}autorecording`,
+        `${config.prefix}autoreply · ${config.prefix}aichat · ${config.prefix}away [message|off]`,
+        `${config.prefix}autoreplyadd trigger|reply · ${config.prefix}autoreplydel trigger`,
         '',
-        '*Group (admins)*',
-        '`.antilink off|warn|kick` `.badwords add|remove|list [word]` `.welcome on|off`',
-        '`.setwelcome text` `.kick` `.add` `.promote` `.demote`',
-        '`.mute` `.unmute` `.tagall [message]` `.hidetag [message]`',
-        '`.revoke` `.invite`',
+        `🛡️ *GROUP ADMINS* · ${config.prefix}antilink · ${config.prefix}badwords · ${config.prefix}welcome`,
+        `${config.prefix}setwelcome · ${config.prefix}kick · ${config.prefix}add · ${config.prefix}promote`,
+        `${config.prefix}demote · ${config.prefix}mute · ${config.prefix}unmute · ${config.prefix}tagall`,
+        `${config.prefix}hidetag · ${config.prefix}revoke · ${config.prefix}invite`,
         '',
-        '*Media & utilities*',
-        '`.sticker` / `.s` `.toimg` `.ai` / `.gpt` `.play` / `.song`',
-        '`.video` `.tts` `.weather`',
+        `🎨 *MEDIA* · ${config.prefix}sticker/${config.prefix}s · ${config.prefix}toimg · ${config.prefix}ai/${config.prefix}gpt`,
+        `${config.prefix}play/${config.prefix}song · ${config.prefix}video · ${config.prefix}tts · ${config.prefix}weather`,
         '',
-        `Automation: Status ${status('autostatus')} | Like ${status('autolike')} | AI ${status('aichat')}`,
-        'Music and video commands return search links; they do not download media.'
+        `📡 *LIVE* · Status ${status('autostatus')} · Likes ${status('autolike')} · AI ${status('aichat')}`,
+        `💡 Prefix: *${config.prefix}* · Music/video return search links, not downloads.`
       ].join('\n');
-      await reply(ctx, text);
+      await ctx.sock.sendMessage(ctx.chat, {
+        image: await getBrandImage(),
+        caption: text
+      }, { quoted: ctx.msg });
     }
   },
   {
@@ -66,7 +63,14 @@ export const generalCommands = [
       ]
         .filter((name) => settings[name]).join(', ') || 'none';
       const latency = Date.now() - ctx.receivedAt;
-      await reply(ctx, `💚 *${config.appName} is alive!*\nLatency: ${latency} ms\nUptime: ${formatDuration(process.uptime() * 1000)}\nAutomations: ${active}`);
+      await reply(ctx, [
+        `╭─ ✨ *${config.appName}*`,
+        '│ 🟢 Status: Online and ready',
+        `│ ⚡ Response: ${latency} ms`,
+        `│ ⏱ Uptime: ${formatDuration(process.uptime() * 1000)}`,
+        `│ 🤖 Active: ${active}`,
+        `╰─ Powered by *${config.ownerName}*`
+      ].join('\n'));
     }
   },
   {

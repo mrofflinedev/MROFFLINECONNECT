@@ -73,6 +73,6 @@ Useful commands include:
 - Groups: `.antilink`, `.badwords`, `.welcome`, `.setwelcome`, `.kick`, `.add`, `.promote`, `.demote`, `.mute`, `.unmute`, `.tagall`, `.hidetag`, `.revoke`, `.invite`
 - Utilities: `.sticker`, `.toimg`, `.ai`, `.play`, `.video`, `.tts`, `.weather`
 
-Default group greeting: `Welcome @user to {group}! — MROFFLINECONNECT by mrofflinedev`. Set a group-specific message with `.setwelcome`, and optionally configure `WELCOME_IMAGE_URL` in the Render environment. No profile image is bundled; use `.setpp` with an image you choose.
+The bot includes a custom MR Offline Dev logo. When WhatsApp connects, it applies the logo as the account profile picture; `.menu` also sends it with the illustrated command guide. This replaces the account's existing profile picture. To use a different picture, reply to an image with `.setpp` after the bot connects. Default group greeting: `Welcome @user to {group}! — MROFFLINECONNECT by mrofflinedev`. Set a group-specific message with `.setwelcome`, and optionally configure `WELCOME_IMAGE_URL` in the Render environment.
 
 Use `.settings` to list saved preferences and their current values. Set one with `.settings <name> on|off`, for example `.settings autorecording on`; use `.settings mode public|private` for command access. Typing and recording presence are mutually exclusive, so enabling one disables the other. Settings are persisted in MongoDB.
