@@ -234,3 +234,77 @@ export async function useMongoAuthState() {
     }
   };
 }
+import mongoose from 'mongoose';
+import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
+
+// Schema to store separate Baileys sessions per phone number
+const multiSessionSchema = new mongoose.Schema({
+  sessionId: { type: String, required: true, index: true },
+  keyId: { type: String, required: true },
+  data: { type: String, required: true }
+});
+multiSessionSchema.index({ sessionId: 1, keyId: 1 }, { unique: true });
+
+const MultiSession = mongoose.models.MultiSession || mongoose.model('MultiSession', multiSessionSchema);
+
+export async function useMultiUserMongoAuthState(sessionId) {
+  const writeData = async (data, keyId) => {
+    const serialized = JSON.stringify(data, BufferJSON.replacer);
+    await MultiSession.findOneAndUpdate(
+      { sessionId, keyId },
+      { sessionId, keyId, data: serialized },
+      { upsert: true, new: true }
+    );
+  };
+
+  const readData = async (keyId) => {
+    const doc = await MultiSession.findOne({ sessionId, keyId }).lean();
+    if (!doc) return null;
+    return JSON.parse(doc.data, BufferJSON.reviver);
+  };
+
+  const removeData = async (keyId) => {
+    await MultiSession.deleteOne({ sessionId, keyId });
+  };
+
+  const creds = (await readData('creds')) || initAuthCreds();
+
+  return {
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const data = {};
+          await Promise.all(
+            ids.map(async (id) => {
+              let value = await readData(`${type}-${id}`);
+              if (type === 'app-state-sync-key' && value) {
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+              }
+              data[id] = value;
+            })
+          );
+          return data;
+        },
+        set: async (data) => {
+          const tasks = [];
+          for (const category in data) {
+            for (const id in data[category]) {
+              const value = data[category][id];
+              const keyId = `${category}-${id}`;
+              tasks.push(value ? writeData(value, keyId) : removeData(keyId));
+            }
+          }
+          await Promise.all(tasks);
+        }
+      }
+    },
+    saveCreds: () => writeData(creds, 'creds'),
+    clearSession: () => MultiSession.deleteMany({ sessionId })
+  };
+}
+
+export async function getActiveSessionIds() {
+  const docs = await MultiSession.find({ keyId: 'creds' }).select('sessionId').lean();
+  return docs.map((d) => d.sessionId);
+}
