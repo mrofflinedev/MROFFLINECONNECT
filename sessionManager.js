@@ -2,8 +2,7 @@ import pino from 'pino';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  delay,
-  fetchLatestBaileysVersion
+  delay
 } from '@whiskeysockets/baileys';
 import { config } from './config.js';
 import { getActiveSessionIds, useMultiUserMongoAuthState } from './database.js';
@@ -20,6 +19,7 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     throw new Error('Invalid phone number format. Use international format e.g. 254712345678');
   }
 
+  // Close any existing socket for this number
   if (activeSockets.has(cleanNumber)) {
     const existing = activeSockets.get(cleanNumber);
     if (existing?.user && !isNewPairing) {
@@ -31,19 +31,23 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     activeSockets.delete(cleanNumber);
   }
 
+  // Wipe stale half-paired credentials when user explicitly requests a new code
+  if (isNewPairing) {
+    const tempAuth = await useMultiUserMongoAuthState(cleanNumber);
+    await tempAuth.clearSession();
+  }
+
   const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
-  const { version } = await fetchLatestBaileysVersion();
 
   const sock = makeWASocket({
-    version,
     auth: state,
-    browser: Browsers.macOS('Chrome'),
+    browser: Browsers.ubuntu('Chrome'),
     logger,
     printQRInTerminal: false,
     markOnlineOnConnect: false,
     syncFullHistory: false,
-    connectTimeoutMs: 60000,
-    keepAliveIntervalMs: 25000
+    connectTimeoutMs: 30000,
+    keepAliveIntervalMs: 20000
   });
 
   activeSockets.set(cleanNumber, sock);
@@ -84,18 +88,18 @@ export async function startSession(phoneNumber, isNewPairing = false) {
         return;
       }
 
-      // CRITICAL FIX: WhatsApp sends 515 (restartRequired) right after you enter the pairing code on your phone.
-      // Reconnect immediately so the pairing handshake completes!
+      // Immediately reconnect on 515 (restartRequired) right after user enters pairing code
       const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
       if (isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber)) {
-        const waitMs = isPairingRestart ? 500 : 3000;
+        const waitMs = isPairingRestart ? 200 : 2500;
         setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
       }
     }
   });
 
   if (!state.creds.registered && isNewPairing) {
-    await delay(3000);
+    // Wait until socket starts connecting before requesting code
+    await delay(1500);
     const rawCode = await sock.requestPairingCode(cleanNumber);
     const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
 
