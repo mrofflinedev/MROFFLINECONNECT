@@ -72,8 +72,7 @@ async function handleMessage(sock, msg) {
   await handleAutoViewOnce(sock, msg, currentSettings.antiviewonce !== false);
 
   const sender = normalizeJid(msg.key.fromMe ? sock.user?.id || chat : msg.key.participant || chat);
-  const isOwner = numberFromJid(sender) === config.ownerNumber
-    || numberFromJid(sock.user?.id || '') === config.ownerNumber;
+  const isOwner = numberFromJid(sender) === config.ownerNumber;
   const text = getMessageText(msg.message).trim();
   const isGroup = chat.endsWith('@g.us');
   const ctx = {
@@ -93,73 +92,93 @@ async function handleMessage(sock, msg) {
     if (moderated) return;
   }
 
-  if (text.startsWith(config.prefix)) {
-    const [rawName, ...args] = text.slice(config.prefix.length).trim().split(/\s+/);
-    const cmdName = rawName?.toLowerCase();
+  let presenceStartedAt;
+  if (!msg.key.fromMe && (currentSettings.autotyping || currentSettings.autorecording)) {
+    try {
+      presenceStartedAt = Date.now();
+      await updateIncomingPresence(sock, ctx, currentSettings);
+    } catch (error) {
+      presenceStartedAt = undefined;
+      logger.warn({ err: error }, 'Incoming presence update failed');
+    }
+  }
 
-    // Handle .vv command directly
-    if (cmdName === 'vv') {
-      if (currentSettings.mode === 'private' && !isOwner) return;
-      await handleVVCommand(sock, msg);
+  try {
+    if (text.startsWith(config.prefix)) {
+      const [rawName, ...args] = text.slice(config.prefix.length).trim().split(/\s+/);
+      const cmdName = rawName?.toLowerCase();
+
+      // Handle .vv command directly
+      if (cmdName === 'vv') {
+        if (currentSettings.mode === 'private' && !isOwner) return;
+        await handleVVCommand(sock, msg);
+        return;
+      }
+
+      const command = commandMap.get(cmdName);
+      if (!command) return;
+
+      const settings = currentSettings;
+      if (settings.mode === 'private' && !isOwner) return;
+      if (command.ownerOnly && !isOwner) return reply(ctx, 'This command is available to the bot owner only.');
+      if (command.groupOnly && !isGroup) return reply(ctx, 'This command can only be used in a group.');
+
+      if (command.groupAdmin) {
+        ctx.groupMetadata = await sock.groupMetadata(chat);
+        const participant = ctx.groupMetadata.participants.find((item) => normalizeJid(item.id) === sender);
+        if (!isOwner && !participant?.admin) return reply(ctx, 'Only group admins can use this command.');
+      }
+
+      try {
+        await command.execute(ctx, args);
+      } catch (error) {
+        logger.error({ err: error, command: command.name }, 'Command execution failed');
+        await reply(ctx, `Could not complete .${command.name}: ${error.message.slice(0, 200)}`);
+      }
       return;
     }
 
-    const command = commandMap.get(cmdName);
-    if (!command) return;
+    if (msg.key.fromMe || isOwner) return;
 
     const settings = currentSettings;
-    if (settings.mode === 'private' && !isOwner) return;
-    if (command.ownerOnly && !isOwner) return reply(ctx, 'This command is available to the bot owner only.');
-    if (command.groupOnly && !isGroup) return reply(ctx, 'This command can only be used in a group.');
-
-    if (command.groupAdmin) {
-      ctx.groupMetadata = await sock.groupMetadata(chat);
-      const participant = ctx.groupMetadata.participants.find((item) => normalizeJid(item.id) === sender);
-      if (!isOwner && !participant?.admin) return reply(ctx, 'Only group admins can use this command.');
-    }
-
-    try {
-      await command.execute(ctx, args);
-    } catch (error) {
-      logger.error({ err: error, command: command.name }, 'Command execution failed');
-      await reply(ctx, `Could not complete .${command.name}: ${error.message.slice(0, 200)}`);
-    }
-    return;
-  }
-
-  if (msg.key.fromMe) return;
-  try {
-    await updateIncomingPresence(sock, ctx);
-  } catch (error) {
-    logger.warn({ err: error }, 'Incoming presence update failed');
-  }
-  if (isOwner) return;
-
-  const settings = currentSettings;
-  if (!isGroup && settings.away) {
-    await sock.sendMessage(chat, { text: settings.awayMessage }, { quoted: msg });
-    return;
-  }
-
-  if (settings.autoreply && text) {
-    const match = (settings.keywordReplies || []).find(({ trigger }) =>
-      trigger && text.toLowerCase().includes(trigger.toLowerCase())
-    );
-    if (match) {
-      await sock.sendMessage(chat, { text: match.reply }, { quoted: msg });
+    if (!isGroup && settings.away) {
+      await sock.sendMessage(chat, { text: settings.awayMessage }, { quoted: msg });
       return;
     }
-  }
 
-  const botJid = normalizeJid(sock.user?.id || '');
-  const mentionedBot = mentionedJids(msg.message).some((jid) => normalizeJid(jid) === botJid);
-  if (settings.aichat && text && (!isGroup || mentionedBot)) {
-    try {
-      const answer = await askAI(text);
-      await sock.sendMessage(chat, { text: answer }, { quoted: msg });
-    } catch (error) {
-      logger.error({ err: error }, 'Automatic AI reply failed');
-      await sock.sendMessage(chat, { text: 'The AI reply is temporarily unavailable.' }, { quoted: msg });
+    if (settings.autoreply && text) {
+      const match = (settings.keywordReplies || []).find(({ trigger }) =>
+        trigger && text.toLowerCase().includes(trigger.toLowerCase())
+      );
+      if (match) {
+        await sock.sendMessage(chat, { text: match.reply }, { quoted: msg });
+        return;
+      }
+    }
+
+    const botJid = normalizeJid(sock.user?.id || '');
+    const mentionedBot = mentionedJids(msg.message).some((jid) => normalizeJid(jid) === botJid);
+    if (settings.aichat && text && (!isGroup || mentionedBot)) {
+      try {
+        const answer = await askAI(text);
+        await sock.sendMessage(chat, { text: answer }, { quoted: msg });
+      } catch (error) {
+        logger.error({ err: error }, 'Automatic AI reply failed');
+        await sock.sendMessage(chat, { text: 'The AI reply is temporarily unavailable.' }, { quoted: msg });
+      }
+    }
+  } finally {
+    if (presenceStartedAt !== undefined) {
+      const minimumPresenceMs = 700;
+      const remainingPresenceMs = minimumPresenceMs - (Date.now() - presenceStartedAt);
+      if (remainingPresenceMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remainingPresenceMs));
+      }
+      try {
+        await sock.sendPresenceUpdate('paused', chat);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not pause incoming presence');
+      }
     }
   }
 }
@@ -175,13 +194,10 @@ async function handleStatus(sock, msg) {
   }
 }
 
-async function updateIncomingPresence(sock, ctx) {
-  const settings = await getAllSettings();
+async function updateIncomingPresence(sock, ctx, settings) {
   if (!settings.autotyping && !settings.autorecording) return;
   const presence = settings.autorecording ? 'recording' : 'composing';
   await sock.sendPresenceUpdate(presence, ctx.chat);
-  await new Promise((resolve) => setTimeout(resolve, 700));
-  await sock.sendPresenceUpdate('paused', ctx.chat);
 }
 
 async function moderateGroupMessage(ctx) {

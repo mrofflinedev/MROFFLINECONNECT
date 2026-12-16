@@ -16,8 +16,8 @@ const descriptions = {
   autostatus: 'Mark incoming statuses as read',
   autolike: 'React to incoming statuses',
   alwaysonline: 'Show available presence periodically',
-  autotyping: 'Show composing presence for incoming messages',
-  autorecording: 'Show recording presence for incoming messages',
+  autotyping: 'Show typing while handling incoming messages',
+  autorecording: 'Show recording while handling incoming messages',
   autoreply: 'Reply to configured keywords',
   aichat: 'Reply with AI in DMs and when mentioned',
   away: 'Send the away response in DMs'
