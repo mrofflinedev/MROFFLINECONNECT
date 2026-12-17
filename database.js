@@ -143,7 +143,7 @@ export async function updateGroupConfig(groupJid, update) {
   return GroupConfig.findByIdAndUpdate(
     groupJid,
     { $set: update },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   ).lean();
 }
 
@@ -154,7 +154,7 @@ export async function incrementWarning(groupJid, userJid) {
       $set: { groupJid, userJid, updatedAt: new Date() },
       $inc: { count: 1 }
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   ).lean();
 }
 
@@ -246,18 +246,17 @@ export async function useMongoAuthState() {
 
 export async function useMultiUserMongoAuthState(sessionId) {
   const writeData = async (data, keyId) => {
-    const serialized = JSON.stringify(data, BufferJSON.replacer);
     await MultiSession.findOneAndUpdate(
       { sessionId, keyId },
-      { sessionId, keyId, data: serialized },
-      { upsert: true, new: true }
+      { sessionId, keyId, data: encode(data) },
+      { upsert: true }
     );
   };
 
   const readData = async (keyId) => {
     const doc = await MultiSession.findOne({ sessionId, keyId }).lean();
     if (!doc) return null;
-    return JSON.parse(doc.data, BufferJSON.reviver);
+    return decode(doc.data);
   };
 
   const removeData = async (keyId) => {
@@ -265,6 +264,7 @@ export async function useMultiUserMongoAuthState(sessionId) {
   };
 
   const creds = (await readData('creds')) || initAuthCreds();
+  let credentialWrite = Promise.resolve();
 
   return {
     state: {
@@ -296,7 +296,11 @@ export async function useMultiUserMongoAuthState(sessionId) {
         }
       }
     },
-    saveCreds: () => writeData(creds, 'creds'),
+    async saveCreds() {
+      const write = credentialWrite.then(() => writeData(creds, 'creds'));
+      credentialWrite = write.catch(() => {});
+      await write;
+    },
     clearSession: () => MultiSession.deleteMany({ sessionId })
   };
 }
