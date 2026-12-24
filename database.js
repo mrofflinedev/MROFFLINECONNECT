@@ -99,7 +99,7 @@ export async function enableDefaultStatusAutomation() {
 
 export function clearSettingsCache() { cachedSettings = null; }
 
-// ===== SESSIONS - REQUIRED BY sessionManager.js =====
+// ===== SESSIONS =====
 export async function saveSession(sessionId, creds) {
   try {
     await connectDatabase();
@@ -133,7 +133,7 @@ export async function deleteSession(sessionId) {
   try { await connectDatabase(); await Session.deleteOne({ sessionId }); } catch {}
 }
 
-// ===== GROUP CONFIG - REQUIRED BY handler.js / group.js =====
+// ===== GROUP CONFIG =====
 export async function getGroupConfig(chatId) {
   await connectDatabase();
   let doc = await GroupConfig.findOne({ chatId }).lean();
@@ -158,6 +158,9 @@ export async function setGroupConfig(chatId, updates) {
   const doc = await GroupConfig.findOneAndUpdate({ chatId }, { $set: updates }, { upsert: true, new: true }).lean();
   return doc;
 }
+
+// Alias - group.js imports updateGroupConfig, not setGroupConfig
+export const updateGroupConfig = setGroupConfig;
 
 export async function incrementWarning(chatId, userJid) {
   await connectDatabase();
