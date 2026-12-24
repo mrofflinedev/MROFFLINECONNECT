@@ -39,50 +39,30 @@ async function songCommand(ctx, args) {
       caption: `🎵 *${video.title}*\n👤 ${video.author.name}\n⏱️ ${video.timestamp}\n\n_Downloading audio..._`
     }, { quoted: ctx.msg });
 
-    // Try downloader APIs - YouTube blocks direct ytdl on Render
-    const apis = [
-      `https://api.vreden.my.id/api/ytmp3?url=${encodeURIComponent(video.url)}`,
-      `https://api.davidcyriltech.my.id/download/ytmp3?url=${encodeURIComponent(video.url)}`,
-      `https://apis.davidcyriltech.my.id/download/ytmp3?url=${encodeURIComponent(video.url)}`,
-    ];
+    const { execFile } = await import('child_process');
+    const { promisify } = await import('util');
+    const execFileAsync = promisify(execFile);
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const tmpFile = path.join(os.tmpdir(), `song-${Date.now()}.mp3`);
 
-    let audioUrl = null;
-    for (const api of apis) {
-      try {
-        const r = await axios.get(api, { timeout: 30000 });
-        audioUrl = r.data?.result?.download?.url
-          || r.data?.result?.url
-          || r.data?.result?.downloadUrl
-          || r.data?.download?.url
-          || r.data?.url;
-        if (audioUrl) {
-          console.log(`✅ Song API worked: ${api.split('/')[2]}`);
-          break;
-        }
-      } catch (e) {
-        console.log(`Song API failed ${api.split('/')[2]}: ${e.message}`);
-      }
-    }
+    // yt-dlp binary - installed via pip, no npm package
+    await execFileAsync('yt-dlp', [
+      '-x', '--audio-format', 'mp3',
+      '--audio-quality', '0',
+      '--no-playlist',
+      '--extractor-args', 'youtube:player_client=android',
+      '-o', tmpFile,
+      video.url
+    ], { timeout: 90000 });
 
-    if (!audioUrl) {
-      // Last resort: try ytdl directly (works sometimes)
-      try {
-        const { default: ytdl } = await import('@distube/ytdl-core');
-        const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
-        const chunks = [];
-        for await (const c of stream) chunks.push(c);
-        const buffer = Buffer.concat(chunks);
-        await ctx.sock.sendMessage(ctx.chat, { audio: buffer, mimetype: 'audio/mpeg', fileName: `${video.title}.mp3`, ptt: false }, { quoted: ctx.msg });
-        return;
-      } catch (e) {
-        console.log('ytdl fallback failed:', e.message);
-      }
-      return reply(ctx, 'Could not download song. Try again in 1 min or try another song.');
-    }
+    if (!fs.existsSync(tmpFile)) throw new Error('yt-dlp produced no file');
+    const buffer = fs.readFileSync(tmpFile);
+    try { fs.unlinkSync(tmpFile); } catch {}
 
-    const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
     await ctx.sock.sendMessage(ctx.chat, {
-      audio: Buffer.from(audioRes.data),
+      audio: buffer,
       mimetype: 'audio/mpeg',
       fileName: `${video.title}.mp3`,
       ptt: false
@@ -90,7 +70,7 @@ async function songCommand(ctx, args) {
 
   } catch (e) {
     console.log('song error:', e.message);
-    await reply(ctx, 'Could not download song. Try again or try another song.');
+    await reply(ctx, 'Could not download song. Try again in 1 min or try another song.');
   }
 }
 
