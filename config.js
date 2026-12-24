@@ -1,40 +1,30 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config();
 
-const required = ['MONGODB_URI', 'OWNER_NUMBER'];
-const missing = required.filter((name) => !process.env[name]?.trim());
-
-if (missing.length) {
-  throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
+function clean(v) {
+  return String(v || '').trim().replace(/^["']|["']$/g, '');
 }
 
-const ownerNumber = process.env.OWNER_NUMBER.replace(/\D/g, '');
-
-if (ownerNumber.length < 7 || ownerNumber.length > 15) {
-  throw new Error('OWNER_NUMBER must contain 7 to 15 international-format digits.');
-}
-
-export const config = Object.freeze({
-  appName: 'MROFFLINECONNECT',
-  ownerName: process.env.OWNER_NAME?.trim() || 'mrofflinedev',
-  ownerNumber,
-  ownerJid: `${ownerNumber}@s.whatsapp.net`,
+export const config = {
+  ownerNumber: clean(process.env.OWNER_NUMBER || '254796943289'),
   prefix: process.env.PREFIX || '.',
-  port: Number.parseInt(process.env.PORT || '3000', 10),
-  mongoUri: process.env.MONGODB_URI,
-  phoneNumber: process.env.PHONE_NUMBER?.replace(/\D/g, '') || '',
-  pairingMethod: (process.env.PAIRING_METHOD || 'code').toLowerCase(),
+  mongoUri: clean(process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://localhost:27017/mroffline'),
+  port: Number(process.env.PORT || 3000),
   logLevel: process.env.LOG_LEVEL || 'info',
-  aiApiKey: process.env.AI_API_KEY || '',
-  aiBaseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1/chat/completions',
-  aiModel: process.env.AI_MODEL || 'llama-3.3-70b-versatile',
-  welcomeImageUrl: process.env.WELCOME_IMAGE_URL || '',
-  dashboardPassword: process.env.DASHBOARD_PASSWORD || ''
-});
+  sessionId: clean(process.env.SESSION_ID || 'main'),
 
-if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
-  throw new Error('PORT must be a valid TCP port.');
-}
+  // ✅ AI - reads ANY of these names, so it can't miss
+  aiApiKey: clean(
+    process.env.AI_API_KEY ||
+    process.env.GROQ_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_APIKEY ||
+    ''
+  ),
+  aiProvider: clean(process.env.AI_PROVIDER || 'groq').toLowerCase(),
+  aiModel: clean(process.env.AI_MODEL || 'llama-3.3-70b-versatile'),
+};
 
-if (!['code', 'qr'].includes(config.pairingMethod)) {
-  throw new Error('PAIRING_METHOD must be either "code" or "qr".');
-}
+// Debug log on startup - check Render Logs for this line
+console.log(`🔑 AI Key loaded: ${config.aiApiKey ? 'YES (' + config.aiApiKey.slice(0, 7) + '...)' : 'NO - MISSING!'}`);
