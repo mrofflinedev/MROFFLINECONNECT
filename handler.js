@@ -27,8 +27,6 @@ const logger = pino({ level: config.logLevel });
 const linkPattern = /(?:https?:\/\/|www\.)\S+|(?:chat\.whatsapp\.com|wa\.me)\/\S+/i;
 const strikeLimit = 3;
 
-// ============ SPEED FIX 1: CACHE SETTINGS ============
-// Don't hit MongoDB 3x per message. Cache for 5 seconds.
 let settingsCache = null;
 let settingsCacheAt = 0;
 async function getCachedSettings() {
@@ -48,6 +46,57 @@ function normalizeNumber(num) {
 }
 
 const ownerNumberNormalized = normalizeNumber(config.ownerNumber);
+
+// ===== FIX: Extract real text from list / button clicks =====
+// Baileys sends list clicks as listResponseMessage.selectedRowId
+// Old messages.js returned title ("👑 Owner") -> bot ignored it.
+// This reads selectedRowId DIRECTLY, so it works even if messages.js is old.
+function extractCommandText(message = {}) {
+  // Unwrap ephemeral / viewOnce wrappers
+  let m = message;
+  for (let i = 0; i < 5; i++) {
+    if (!m || typeof m !== 'object') break;
+    if (m.ephemeralMessage?.message) { m = m.ephemeralMessage.message; continue; }
+    if (m.viewOnceMessage?.message) { m = m.viewOnceMessage.message; continue; }
+    if (m.viewOnceMessageV2?.message) { m = m.viewOnceMessageV2.message; continue; }
+    break;
+  }
+
+  // 1. LIST CLICK - priority
+  const listRowId = m.listResponseMessage?.selectedRowId
+    || m.listResponseMessageV2?.selectedRowId
+    || '';
+  if (listRowId) {
+    if (listRowId.startsWith('mroffline-menu:')) return `.menu ${listRowId.split(':')[1]}`;
+    return listRowId;
+  }
+
+  // 2. BUTTON CLICK
+  const btnId = m.buttonsResponseMessage?.selectedButtonId
+    || m.templateButtonReplyMessage?.selectedId
+    || '';
+  if (btnId) return btnId;
+
+  // 3. Normal text via messages.js
+  let text = getMessageText(m).trim();
+
+  // 4. Fallback: title-only clicks like "👑 Owner" -> map to command
+  const titleMap = {
+    '👑 Owner': '.menu owner',
+    'Owner': '.menu owner',
+    '⚡ Automation': '.menu automation',
+    'Automation': '.menu automation',
+    '🛡️ Group admin': '.menu group',
+    'Group admin': '.menu group',
+    '🎨 Media': '.menu media',
+    'Media': '.menu media',
+    '🧠 AI': '.menu ai',
+    'AI': '.menu ai',
+  };
+  if (titleMap[text]) text = titleMap[text];
+
+  return text;
+}
 
 export function attachHandlers(sock) {
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -89,9 +138,7 @@ async function handleMessage(sock, msg) {
   }
 
   cacheMessage(msg);
-  // SPEED: Use cache, not fresh DB call
   const currentSettings = await getCachedSettings();
-  // SPEED: Don't await view-once, run in background
   handleAutoViewOnce(sock, msg, currentSettings.antiviewonce !== false).catch(() => {});
 
   const connectedUserNumber = normalizeNumber(numberFromJid(sock.user?.id || ''));
@@ -102,7 +149,7 @@ async function handleMessage(sock, msg) {
     || (connectedUserNumber && senderNumber === connectedUserNumber)
     || (ownerNumberNormalized && senderNumber === ownerNumberNormalized);
 
-  const text = getMessageText(msg.message).trim();
+  const text = extractCommandText(msg.message).trim();
   const isGroup = chat.endsWith('@g.us');
 
   console.log(`[HANDLER] from=${senderNumber} isOwner=${isOwner} mode=${currentSettings.mode} text="${text}"`);
@@ -163,7 +210,6 @@ async function handleMessage(sock, msg) {
 
   if (msg.key.fromMe) return;
 
-  // SPEED FIX 2: Don't block reply with typing delay - run in background
   updateIncomingPresence(sock, ctx).catch(() => {});
   if (isOwner) return;
 
@@ -212,7 +258,6 @@ async function updateIncomingPresence(sock, ctx) {
   if (!settings.autotyping && !settings.autorecording) return;
   const presence = settings.autorecording ? 'recording' : 'composing';
   await sock.sendPresenceUpdate(presence, ctx.chat);
-  // SPEED FIX 3: 700ms -> 100ms
   await new Promise((resolve) => setTimeout(resolve, 100));
   await sock.sendPresenceUpdate('paused', ctx.chat);
 }
