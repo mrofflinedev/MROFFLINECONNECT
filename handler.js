@@ -48,11 +48,7 @@ function normalizeNumber(num) {
 const ownerNumberNormalized = normalizeNumber(config.ownerNumber);
 
 // ===== FIX: Extract real text from list / button clicks =====
-// Baileys sends list clicks as listResponseMessage.selectedRowId
-// Old messages.js returned title ("👑 Owner") -> bot ignored it.
-// This reads selectedRowId DIRECTLY, so it works even if messages.js is old.
 function extractCommandText(message = {}) {
-  // Unwrap ephemeral / viewOnce wrappers
   let m = message;
   for (let i = 0; i < 5; i++) {
     if (!m || typeof m !== 'object') break;
@@ -62,7 +58,6 @@ function extractCommandText(message = {}) {
     break;
   }
 
-  // 1. LIST CLICK - priority
   const listRowId = m.listResponseMessage?.selectedRowId
     || m.listResponseMessageV2?.selectedRowId
     || '';
@@ -71,16 +66,13 @@ function extractCommandText(message = {}) {
     return listRowId;
   }
 
-  // 2. BUTTON CLICK
   const btnId = m.buttonsResponseMessage?.selectedButtonId
     || m.templateButtonReplyMessage?.selectedId
     || '';
   if (btnId) return btnId;
 
-  // 3. Normal text via messages.js
   let text = getMessageText(m).trim();
 
-  // 4. Fallback: title-only clicks like "👑 Owner" -> map to command
   const titleMap = {
     '👑 Owner': '.menu owner',
     'Owner': '.menu owner',
@@ -128,7 +120,8 @@ export function attachHandlers(sock) {
   });
 }
 
-async function handleMessage(sock, msg) {
+// ⚠️ MUST BE EXPORTED - sessionManager.js imports { handleMessage }
+export async function handleMessage(sock, msg) {
   const chat = msg.key?.remoteJid;
   if (!chat || !msg.message) return;
 
