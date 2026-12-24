@@ -1,14 +1,9 @@
 import axios from 'axios';
-import yts from 'yt-search';
-import ytdl from '@distube/ytdl-core';
-import sharp from 'sharp';
-import { Sticker, StickerTypes } from 'wa-sticker-formatter';
-import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { reply } from '../utils/messages.js';
 import { askAI } from '../utils/ai.js';
 
-// Helper: download image/video from quoted message
 async function getQuotedMedia(ctx) {
+  const { downloadContentFromMessage } = await import('@whiskeysockets/baileys');
   const msg = ctx.msg.message?.extendedTextMessage?.contextInfo?.quotedMessage || ctx.msg.message;
   if (!msg) return null;
   const type = msg.imageMessage ? 'image' : msg.videoMessage ? 'video' : null;
@@ -19,7 +14,6 @@ async function getQuotedMedia(ctx) {
   return { buffer, type };
 }
 
-// ===== AI =====
 async function aiCommand(ctx, args, label = 'ai') {
   const q = args.join(' ');
   if (!q) return reply(ctx, `Usage: *.${label} your question*`);
@@ -31,12 +25,12 @@ async function aiCommand(ctx, args, label = 'ai') {
   }
 }
 
-// ===== SONG =====
 async function songCommand(ctx, args) {
-  const query = args.join(' ');
-  if (!query) return reply(ctx, 'Usage: *.song Burna Boy - City Boys*');
+  const query = args.join(' ').replace(/^for\s+/i, '').trim();
+  if (!query) return reply(ctx, 'Usage: *.song Juice WRLD - For The Broken*');
   await reply(ctx, `🎵 Searching *${query}*...`);
   try {
+    const { default: yts } = await import('yt-search');
     const search = await yts(query);
     const video = search.videos[0];
     if (!video) return reply(ctx, 'Song not found.');
@@ -44,6 +38,7 @@ async function songCommand(ctx, args) {
       image: { url: video.thumbnail },
       caption: `🎵 *${video.title}*\n👤 ${video.author.name}\n⏱️ ${video.timestamp}\n\n_Downloading audio..._`
     }, { quoted: ctx.msg });
+    const { default: ytdl } = await import('@distube/ytdl-core');
     const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
     const chunks = [];
     for await (const c of stream) chunks.push(c);
@@ -60,7 +55,6 @@ async function songCommand(ctx, args) {
   }
 }
 
-// ===== TIKTOK =====
 async function tiktokCommand(ctx, args) {
   const url = args[0];
   if (!url) return reply(ctx, 'Usage: *.tiktok <tiktok link>*');
@@ -73,27 +67,22 @@ async function tiktokCommand(ctx, args) {
   } catch (e) { await reply(ctx, 'TikTok download failed. Try again.'); }
 }
 
-// ===== STICKER =====
 async function stickerCommand(ctx) {
   const media = await getQuotedMedia(ctx);
   if (!media) return reply(ctx, 'Reply to an image/video with *.sticker*');
   try {
-    const sticker = new Sticker(media.buffer, {
-      pack: 'MROFFLINE',
-      author: 'mroffline',
-      type: StickerTypes.FULL,
-      quality: 70
-    });
+    const { Sticker, StickerTypes } = await import('wa-sticker-formatter');
+    const sticker = new Sticker(media.buffer, { pack: 'MROFFLINE', author: 'mroffline', type: StickerTypes.FULL, quality: 70 });
     const buf = await sticker.toBuffer();
     await ctx.sock.sendMessage(ctx.chat, { sticker: buf }, { quoted: ctx.msg });
   } catch (e) { await reply(ctx, 'Could not make sticker.'); }
 }
 
-// ===== PHOTO EDITOR =====
 async function editCommand(ctx, mode) {
   const media = await getQuotedMedia(ctx);
   if (!media || media.type !== 'image') return reply(ctx, `Reply to a photo with *.${mode}*`);
   try {
+    const { default: sharp } = await import('sharp');
     let img = sharp(media.buffer);
     if (mode === 'grey') img = img.grayscale();
     if (mode === 'invert') img = img.negate();
@@ -109,12 +98,13 @@ async function editCommand(ctx, mode) {
   } catch (e) { await reply(ctx, 'Edit failed. Try another photo.'); }
 }
 
-// ===== EXPORTS =====
 export const mediaCommands = [
   { name: 'ai', description: 'Ask AI', execute: (ctx, args) => aiCommand(ctx, args, 'ai') },
   { name: 'gpt', description: 'Ask AI', execute: (ctx, args) => aiCommand(ctx, args, 'gpt') },
   { name: 'song', description: 'Download song as MP3', execute: songCommand },
-  { name: 'play', description: 'Same as song', execute: songCommand },
+  { name: 'play', description: 'Download song as MP3', execute: songCommand },
+  { name: 'download', description: 'Download song as MP3', execute: songCommand },
+  { name: 'dl', description: 'Download song', execute: songCommand },
   { name: 'tiktok', description: 'Download TikTok video', execute: tiktokCommand },
   { name: 'tiktokdl', description: 'Download TikTok video', execute: tiktokCommand },
   { name: 'sticker', description: 'Reply to image -> sticker', execute: stickerCommand },
