@@ -1,227 +1,194 @@
-import pino from 'pino';
-import makeWASocket, {
-  Browsers,
-  DisconnectReason,
+import {
+  makeWASocket,
+  useMultiFileAuthState,
   fetchLatestBaileysVersion,
-  makeCacheableSignalKeyStore
+  makeCacheableSignalKeyStore,
+  DisconnectReason
 } from '@whiskeysockets/baileys';
+import pino from 'pino';
+import fs from 'fs';
+import path from 'path';
 import { config } from './config.js';
-import { getActiveSessionIds, useMultiUserMongoAuthState } from './database.js';
-import { attachHandlers, maintainPresence } from './handler.js';
+import { getAllSettings, saveSession } from './database.js';
+import { handleMessage } from './handler.js';
 
+const sessions = new Map();
+// AntiDelete cache: msgId -> { chat, sender, text, message }
+const messageCache = new Map();
 const logger = pino({ level: config.logLevel });
-const activeSockets = new Map();
-const presenceTimers = new Map();
-const expiryTimers = new Map();
-
-let cachedVersion = null;
-async function getWaVersion() {
-  if (cachedVersion) return cachedVersion;
-  try {
-    const { version } = await fetchLatestBaileysVersion();
-    cachedVersion = version;
-    return version;
-  } catch {
-    return undefined;
-  }
-}
-
-function clearPresenceTimer(number) {
-  const t = presenceTimers.get(number);
-  if (t) clearInterval(t);
-  presenceTimers.delete(number);
-}
-
-function clearExpiryTimer(number) {
-  const t = expiryTimers.get(number);
-  if (t) clearTimeout(t);
-  expiryTimers.delete(number);
-}
-
-export async function startSession(phoneNumber, isNewPairing = false) {
-  const cleanNumber = String(phoneNumber || '').replace(/\D/g, '');
-  if (cleanNumber.length < 10 || cleanNumber.length > 15) {
-    throw new Error('Invalid phone number format. Use international format e.g. 254712345678');
-  }
-
-  // 1. Kill any existing socket for this number first
-  if (activeSockets.has(cleanNumber)) {
-    const existing = activeSockets.get(cleanNumber);
-    if (existing?.user && !isNewPairing) {
-      return { status: 'already_connected', number: cleanNumber };
-    }
-    try { existing.end(new Error('Restarting session')); } catch {}
-    activeSockets.delete(cleanNumber);
-  }
-  clearPresenceTimer(cleanNumber);
-  clearExpiryTimer(cleanNumber);
-
-  // 2. For new pairing, wipe old creds from MongoDB
-  if (isNewPairing) {
-    const tempAuth = await useMultiUserMongoAuthState(cleanNumber);
-    await tempAuth.clearSession();
-  }
-
-  const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
-  const version = await getWaVersion();
-
-  // Track pending MongoDB writes so 515 reconnect never reads stale creds
-  let pendingSave = Promise.resolve();
-  let isPairingFlow = isNewPairing && !state.creds.registered;
-
-  const sock = makeWASocket({
-    ...(version ? { version } : {}),
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger)
-    },
-    browser: Browsers.ubuntu('Chrome'),
-    logger,
-    printQRInTerminal: false,
-    markOnlineOnConnect: false,
-    syncFullHistory: false,
-    generateHighQualityLinkPreview: false,
-    connectTimeoutMs: 60000,
-    defaultQueryTimeoutMs: 60000,
-    keepAliveIntervalMs: 25000
-  });
-
-  activeSockets.set(cleanNumber, sock);
-  attachHandlers(sock);
-
-  sock.ev.on('creds.update', () => {
-    pendingSave = pendingSave
-      .then(() => saveCreds())
-      .catch((err) => logger.error({ err, user: cleanNumber }, 'Failed saving creds'));
-  });
-
-  // 3. Wait for handshake - DO NOT reject on 515, that's normal
-  const readyForPairing = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('WhatsApp handshake timed out. Try again.')), 30000);
-    const listener = ({ connection, lastDisconnect }) => {
-      if (connection === 'connecting' || connection === 'open') {
-        clearTimeout(timeout);
-        sock.ev.off('connection.update', listener);
-        resolve();
-      } else if (connection === 'close') {
-        const code = lastDisconnect?.error?.output?.statusCode;
-        // 515 / restartRequired = WhatsApp closing to apply new creds - NOT an error
-        if (code === 515 || code === DisconnectReason.restartRequired) {
-          clearTimeout(timeout);
-          sock.ev.off('connection.update', listener);
-          resolve();
-          return;
-        }
-        clearTimeout(timeout);
-        sock.ev.off('connection.update', listener);
-        reject(new Error(`Connection closed early (${code || 'unknown'})`));
-      }
-    };
-    sock.ev.on('connection.update', listener);
-  });
-
-  sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-    if (connection === 'open') {
-      clearExpiryTimer(cleanNumber);
-      isPairingFlow = false;
-      logger.info({ user: cleanNumber }, 'WhatsApp account linked and active!');
-
-      clearPresenceTimer(cleanNumber);
-      const timer = setInterval(() => {
-        maintainPresence(sock).catch(() => {});
-      }, 4 * 60 * 1000);
-      presenceTimers.set(cleanNumber, timer);
-      maintainPresence(sock).catch(() => {});
-    }
-
-    if (connection === 'close') {
-      clearPresenceTimer(cleanNumber);
-      const statusCode = lastDisconnect?.error?.output?.statusCode;
-      logger.warn({ user: cleanNumber, statusCode }, 'Session connection closed');
-
-      // Logged out from phone - wipe DB
-      if (statusCode === DisconnectReason.loggedOut) {
-        logger.warn({ user: cleanNumber }, 'Session logged out. Cleaning up database...');
-        activeSockets.delete(cleanNumber);
-        clearExpiryTimer(cleanNumber);
-        await clearSession();
-        return;
-      }
-
-      // 401 = bad creds, don't loop forever
-      if (statusCode === DisconnectReason.badSession) {
-        activeSockets.delete(cleanNumber);
-        clearExpiryTimer(cleanNumber);
-        await clearSession();
-        return;
-      }
-
-      // Wait for MongoDB write to finish BEFORE reconnecting
-      await pendingSave;
-
-      const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
-      const shouldReconnect = isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber);
-
-      if (shouldReconnect) {
-        // If we are in pairing flow, user just entered code - reconnect fast
-        const waitMs = isPairingRestart ? 500 : 2500;
-        // Don't reconnect if this socket was replaced
-        if (activeSockets.get(cleanNumber) === sock) {
-          activeSockets.delete(cleanNumber);
-          setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
-        }
-      } else {
-        activeSockets.delete(cleanNumber);
-      }
-    }
-  });
-
-  // 4. Generate pairing code
-  if (!state.creds.registered && isNewPairing) {
-    await readyForPairing;
-    // Small delay so socket is fully ready
-    await new Promise((r) => setTimeout(r, 1000));
-    const rawCode = await sock.requestPairingCode(cleanNumber);
-    const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
-
-    // REAL WhatsApp expiry is ~60 seconds, not 10 minutes
-    clearExpiryTimer(cleanNumber);
-    const expTimer = setTimeout(async () => {
-      if (!sock.user && activeSockets.get(cleanNumber) === sock) {
-        logger.info({ user: cleanNumber }, 'Pairing code expired after 60 seconds.');
-        try { sock.end(new Error('Pairing code expired')); } catch {}
-        activeSockets.delete(cleanNumber);
-        await clearSession();
-      }
-    }, 60 * 1000);
-    expiryTimers.set(cleanNumber, expTimer);
-
-    return {
-      status: 'pairing',
-      code: formattedCode,
-      expiresAt: Date.now() + 60 * 1000,
-      expiresInSeconds: 60
-    };
-  }
-
-  return { status: 'connected', number: cleanNumber };
-}
-
-export async function restoreAllSessions() {
-  await getWaVersion();
-  const sessionIds = await getActiveSessionIds();
-  logger.info({ count: sessionIds.length }, 'Restoring linked WhatsApp accounts from MongoDB...');
-  for (const id of sessionIds) {
-    startSession(id, false).catch((err) =>
-      logger.error({ err, id }, 'Failed to restore session')
-    );
-  }
-}
 
 export function getConnectedCount() {
   let count = 0;
-  for (const sock of activeSockets.values()) {
-    if (sock?.user) count++;
-  }
+  for (const s of sessions.values()) if (s.sock?.user) count++;
   return count;
+}
+
+function getTextFromMessage(message = {}) {
+  if (!message) return '';
+  return message.conversation
+    || message.extendedTextMessage?.text
+    || message.imageMessage?.caption
+    || message.videoMessage?.caption
+    || message.documentMessage?.caption
+    || message.stickerMessage?.caption
+    || '[media]';
+}
+
+function getViewOnceInner(message = {}) {
+  // Unwrap ephemeral + viewOnce
+  let m = message;
+  if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+  return m.viewOnceMessage?.message
+    || m.viewOnceMessageV2?.message
+    || m.viewOnceMessageV2Extension?.message
+    || null;
+}
+
+export async function startSession(phoneNumber, forceNew = false) {
+  const clean = phoneNumber.replace(/\D/g, '');
+  const sessionId = clean;
+  if (sessions.has(sessionId) && !forceNew) return { sessionId, status: 'exists' };
+
+  const authPath = path.join(process.cwd(), 'sessions', sessionId);
+  fs.mkdirSync(authPath, { recursive: true });
+  const { state, saveCreds } = await useMultiFileAuthState(authPath);
+  const { version } = await fetchLatestBaileysVersion();
+
+  const sock = makeWASocket({
+    version,
+    logger: pino({ level: 'silent' }),
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+    printQRInTerminal: false,
+    browser: ['MROFFLINECONNECT', 'Chrome', '1.0'],
+    syncFullHistory: false,
+    markOnlineOnConnect: true,
+  });
+
+  sessions.set(sessionId, { sock, phoneNumber: clean });
+  sock.ev.on('creds.update', saveCreds);
+
+  sock.ev.on('connection.update', async (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'open') {
+      logger.info(`✅ Connected: ${clean}`);
+      try { await saveSession(sessionId, state.creds); } catch {}
+    }
+    if (connection === 'close') {
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code !== DisconnectReason.loggedOut) {
+        setTimeout(() => startSession(phoneNumber, true), 5000);
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return;
+    let settings;
+    try { settings = await getAllSettings(); } catch { settings = {}; }
+
+    for (const msg of messages) {
+      try {
+        if (!msg.message) continue;
+        const chat = msg.key.remoteJid;
+        const sender = msg.key.participant || msg.key.remoteJid;
+
+        // ===== 1. AUTO VIEW STATUS - INSTANT =====
+        if (chat === 'status@broadcast') {
+          if (settings.autostatus && !msg.key.fromMe) {
+            try { await sock.readMessages([msg.key]); } catch {}
+            // Auto-like status if autolike is on
+            if (settings.autolike) {
+              try {
+                await sock.sendMessage(chat, { react: { key: msg.key, text: settings.autolikeEmoji || '❤️' } });
+              } catch {}
+            }
+          }
+          continue; // never run commands on status
+        }
+
+        // ===== 2. ANTI DELETE - Detect REVOKE =====
+        const proto = msg.message?.protocolMessage;
+        if (proto?.type === 0 && proto?.key?.id) {
+          if (settings.antidelete) {
+            const cached = messageCache.get(proto.key.id);
+            if (cached) {
+              const deleter = sender;
+              // Send to same chat
+              await sock.sendMessage(cached.chat, {
+                text: `🗑️ *Anti Delete*\n@${deleter.split('@')[0]} deleted a message:\n\n${cached.text}`
+              }, { mentions: [deleter] });
+              // If it was media, resend media too
+              if (cached.message && cached.text === '[media]') {
+                try { await sock.sendMessage(cached.chat, cached.message); } catch {}
+              }
+              // Also to owner DM if deleted in group
+              if (cached.chat.endsWith('@g.us')) {
+                try {
+                  await sock.sendMessage(config.ownerJid, {
+                    text: `🗑️ *Anti Delete* in ${cached.chat}\n@${deleter.split('@')[0]} deleted:\n\n${cached.text}`
+                  }, { mentions: [deleter] });
+                } catch {}
+              }
+            }
+          }
+          continue;
+        }
+
+        // ===== 3. SAVE TO CACHE FOR ANTI DELETE =====
+        if (settings.antidelete && msg.key.id && !msg.key.fromMe) {
+          messageCache.set(msg.key.id, {
+            chat,
+            sender,
+            text: getTextFromMessage(msg.message),
+            message: JSON.parse(JSON.stringify(msg.message || {})),
+            time: Date.now()
+          });
+          if (messageCache.size > 1000) {
+            const first = messageCache.keys().next().value;
+            messageCache.delete(first);
+          }
+        }
+
+        // ===== 4. ANTI VIEW ONCE =====
+        if (settings.antiviewonce && !msg.key.fromMe) {
+          const inner = getViewOnceInner(msg.message);
+          if (inner) {
+            const from = sender;
+            await sock.sendMessage(chat, {
+              text: `👁️ *Anti ViewOnce*\nFrom: @${from.split('@')[0]}\n_Saved below:_`
+            }, { mentions: [from] });
+            await sock.sendMessage(chat, inner);
+            // Also forward to owner so you never miss it
+            if (chat !== config.ownerJid) {
+              await sock.sendMessage(config.ownerJid, {
+                text: `👁️ *Anti ViewOnce*\nFrom: @${from.split('@')[0]} in ${chat}`
+              }, { mentions: [from] });
+              await sock.sendMessage(config.ownerJid, inner);
+            }
+          }
+        }
+
+        // ===== 5. NORMAL COMMANDS =====
+        await handleMessage(sock, msg, { sessionId });
+
+      } catch (e) {
+        logger.error({ err: e }, 'upsert handler error');
+      }
+    }
+  });
+
+  // ===== PAIRING CODE =====
+  if (!state.creds.registered) {
+    const code = await sock.requestPairingCode(clean);
+    return { sessionId, pairingCode: code };
+  }
+  return { sessionId, status: 'connected' };
+}
+
+export async function restoreAllSessions() {
+  const dir = path.join(process.cwd(), 'sessions');
+  if (!fs.existsSync(dir)) return;
+  for (const folder of fs.readdirSync(dir)) {
+    try { await startSession(folder, false); } catch {}
+  }
 }

@@ -1,623 +1,261 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MROFFLINECONNECT — MR Offline Dev</title>
-  <link rel="preconnect" href="https://googleapis.com">
-  <link rel="preconnect" href="https://gstatic.com" crossorigin>
-  <link href="https://googleapis.com" rel="stylesheet">
-  <style>
-    :root {
-      --bg-base: #0a0d12;
-      --surface: #121721;
-      --surface-elevated: #18202c;
-      --border: #263040;
-      --accent: #22c55e;
-      --accent-hover: #16a34a;
-      --text-main: #f1f5f9;
-      --text-muted: #94a3b8;
-      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-mono: 'JetBrains Mono', monospace;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: var(--font-sans);
-      background-color: var(--bg-base);
-      color: var(--text-main);
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      position: relative;
-      overflow-x: hidden;
-    }
-
-    .bg-photo {
-      position: fixed;
-      inset: 0;
-      background-image: url('https://unsplash.com');
-      background-size: cover;
-      background-position: center;
-      filter: grayscale(25%) contrast(105%);
-      z-index: -2;
-    }
-
-    .bg-overlay {
-      position: fixed;
-      inset: 0;
-      background: linear-gradient(160deg, rgba(10, 13, 18, 0.88) 0%, rgba(10, 13, 18, 0.94) 60%, rgba(10, 13, 18, 0.98) 100%);
-      z-index: -1;
-    }
-
-    header {
-      width: 100%;
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 20px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: var(--text-main);
-    }
-
-    .brand-title {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .brand-title strong {
-      font-size: 16px;
-      font-weight: 700;
-      letter-spacing: 0.4px;
-    }
-
-    .brand-title span {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--accent);
-    }
-
-    .music-btn {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--text-main);
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      display: none;
-      align-items: center;
-      gap: 8px;
-      transition: border-color 0.2s, background 0.2s;
-    }
-
-    .music-btn:hover {
-      border-color: var(--accent);
-      background: var(--surface-elevated);
-    }
-
-    main {
-      width: 100%;
-      max-width: 440px;
-      margin: 20px auto;
-      padding: 0 20px;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 32px 28px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
-    }
-
-    .status-line {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-bottom: 14px;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--accent);
-    }
-
-    h1 {
-      font-size: 23px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
-      margin-bottom: 8px;
-    }
-
-    .lead {
-      font-size: 14px;
-      color: var(--text-muted);
-      line-height: 1.55;
-      margin-bottom: 24px;
-    }
-
-    label {
-      display: block;
-      font-size: 13px;
-      font-weight: 600;
-      color: #cbd5e1;
-      margin-bottom: 8px;
-    }
-
-    input {
-      width: 100%;
-      background: var(--bg-base);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 13px 15px;
-      color: var(--text-main);
-      font-family: var(--font-mono);
-      font-size: 15px;
-      outline: none;
-      margin-bottom: 16px;
-      transition: border-color 0.2s;
-    }
-
-    input:focus {
-      border-color: var(--accent);
-    }
-
-    .btn-submit {
-      width: 100%;
-      background: var(--accent);
-      color: #052e16;
-      border: none;
-      border-radius: 10px;
-      padding: 13px 16px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-
-    .btn-submit:hover {
-      background: var(--accent-hover);
-    }
-
-    .error-banner {
-      display: none;
-      background: rgba(220, 38, 38, 0.14);
-      border: 1px solid rgba(220, 38, 38, 0.45);
-      color: #fca5a5;
-      font-size: 13px;
-      padding: 11px 14px;
-      border-radius: 8px;
-      margin-bottom: 16px;
-      line-height: 1.4;
-    }
-
-    .loader-state {
-      display: none;
-      text-align: center;
-      padding: 24px 8px;
-    }
-
-    .spinner {
-      width: 40px;
-      height: 40px;
-      border: 3px solid var(--border);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin 0.85s linear infinite;
-      margin: 0 auto 16px;
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    .loader-state p {
-      font-size: 14px;
-      font-weight: 600;
-    }
-
-    .loader-state span {
-      display: block;
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-top: 6px;
-    }
-
-    .result-state {
-      display: none;
-      background: var(--bg-base);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      text-align: center;
-    }
-
-    .code-label {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-    }
-
-    .pair-code {
-      font-family: var(--font-mono);
-      font-size: 28px;
-      font-weight: 700;
-      color: var(--accent);
-      letter-spacing: 4px;
-      margin: 12px 0;
-      user-select: all;
-    }
-
-    .countdown {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: #f59e0b;
-      margin-bottom: 14px;
-    }
-
-    .btn-copy {
-      background: var(--surface-elevated);
-      color: var(--text-main);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 16px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .btn-copy:hover {
-      border-color: var(--text-muted);
-    }
-
-    .instructions {
-      margin-top: 18px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
-      text-align: left;
-      font-size: 12.5px;
-      color: var(--text-muted);
-      line-height: 1.65;
-    }
-
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(6, 9, 14, 0.86);
-      backdrop-filter: blur(6px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-      z-index: 100;
-    }
-
-    .modal-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 26px 24px;
-      max-width: 370px;
-      width: 100%;
-    }
-
-    .modal-box h2 {
-      font-size: 18px;
-      margin: 12px 0 6px;
-    }
-
-    .modal-box p {
-      font-size: 13.5px;
-      color: var(--text-muted);
-      line-height: 1.5;
-      margin-bottom: 20px;
-    }
-
-    .modal-btns {
-      display: flex;
-      gap: 10px;
-    }
-
-    .modal-btns button {
-      flex: 1;
-      padding: 11px 12px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      border: 1px solid var(--border);
-    }
-
-    .btn-music-yes {
-      background: var(--accent);
-      color: #052e16;
-      border-color: var(--accent) !important;
-    }
-
-    .btn-music-no {
-      background: var(--surface-elevated);
-      color: var(--text-main);
-    }
-
-    footer {
-      text-align: center;
-      padding: 20px;
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MROFFLINECONNECT — Link Your WhatsApp</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--green:#1FA855;--dark:#111111;--cream:#FFF8EC;--yellow:#FFC700;--pink:#FF6B9D;--blue:#3B82F6;--line:#111}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;background:var(--cream);color:var(--dark);line-height:1.5}
+  h1,h2,h3,.font-bold{font-family:'Space Grotesk',sans-serif}
+  /* TOP BAR */
+  .topbar{background:var(--dark);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+  .topbar b{font-family:'Space Grotesk';letter-spacing:.5px}
+  .pill{background:var(--green);color:#fff;padding:6px 12px;border-radius:99px;font-size:12px;font-weight:600;display:flex;gap:6px;align-items:center}
+  .pill i{width:8px;height:8px;background:#fff;border-radius:50%;display:inline-block;animation:blink 1.2s infinite}
+  @keyframes blink{50%{opacity:.3}}
+  /* HERO */
+  .hero{max-width:1100px;margin:0 auto;padding:36px 20px 20px;display:grid;grid-template-columns:1.3fr 1fr;gap:28px}
+  @media(max-width:850px){.hero{grid-template-columns:1fr}}
+  .badge{display:inline-block;background:var(--yellow);border:2px solid var(--line);padding:5px 12px;border-radius:99px;font-size:12px;font-weight:700;box-shadow:3px 3px 0 var(--line);margin-bottom:14px}
+  .hero h1{font-size:44px;line-height:.95;letter-spacing:-1.5px}
+  .hero h1 span{color:var(--green);text-decoration:underline;text-decoration-color:var(--yellow);text-decoration-thickness:6px}
+  .hero p{margin:14px 0 18px;color:#444;font-size:15px;max-width:520px}
+  .hero-stats{display:flex;gap:12px;flex-wrap:wrap}
+  .hero-stats div{border:2px solid var(--line);background:#fff;padding:10px 14px;border-radius:12px;box-shadow:3px 3px 0 var(--line)}
+  .hero-stats b{font-size:20px;display:block;line-height:1}
+  .hero-stats small{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.8px}
+  /* PAIR CARD */
+  .pair{border:2px solid var(--line);background:#fff;border-radius:20px;box-shadow:6px 6px 0 var(--line);padding:22px}
+  .pair h2{font-size:20px}
+  .pair p{font-size:13px;color:#555;margin:6px 0 14px}
+  label{font-size:12px;font-weight:700;letter-spacing:.5px}
+  .row{display:flex;gap:10px}
+  .row input{flex:1;padding:14px;border:2px solid var(--line);border-radius:12px;font-size:16px;font-weight:600;outline:none}
+  .row input:focus{border-color:var(--green);background:#F0FFF4}
+  .btn{border:2px solid var(--line);border-radius:12px;padding:14px 18px;font-weight:700;cursor:pointer;box-shadow:3px 3px 0 var(--line);font-size:14px}
+  .btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--line)}
+  .btn-green{background:var(--green);color:#fff}
+  .btn-dark{background:var(--dark);color:#fff}
+  .btn-yellow{background:var(--yellow);color:#111}
+  #codeBox{display:none;margin-top:16px;border:2px dashed var(--green);background:#F0FFF4;border-radius:14px;padding:16px;text-align:center}
+  #codeBox.show{display:block}
+  .code{font-family:'Space Grotesk';font-size:36px;letter-spacing:10px;font-weight:700}
+  .tiny{font-size:12px;color:#666;margin-top:8px}
+  .err{color:#D00;font-size:13px;font-weight:600;margin-top:10px;display:none}
+  /* TABS */
+  .wrap{max-width:1100px;margin:0 auto;padding:10px 20px 40px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 14px}
+  .tab{border:2px solid var(--line);background:#fff;padding:9px 16px;border-radius:99px;font-weight:600;font-size:13px;cursor:pointer;box-shadow:2px 2px 0 var(--line)}
+  .tab.active{background:var(--dark);color:#fff}
+  .panel{display:none}
+  .panel.active{display:block}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:850px){.grid3{grid-template-columns:1fr}}
+  .feat{border:2px solid var(--line);background:#fff;border-radius:16px;padding:16px;box-shadow:4px 4px 0 var(--line)}
+  .feat .icon{width:42px;height:42px;border:2px solid var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px}
+  .feat h3{font-size:15px}
+  .feat p{font-size:13px;color:#555;margin:6px 0 10px}
+  .feat .tag{display:inline-block;font-size:11px;font-weight:700;padding:4px 8px;border-radius:99px;border:1px solid var(--line)}
+  .on{background:#D1FADF}.off{background:#FFE4E4}
+  /* COMMANDS TABLE */
+  table{width:100%;border-collapse:collapse;background:#fff;border:2px solid var(--line);border-radius:14px;overflow:hidden}
+  th{ text-align:left;background:var(--dark);color:#fff;padding:12px;font-size:12px;letter-spacing:.5px}
+  td{padding:12px;border-top:1px solid #eee;font-size:13px;vertical-align:top}
+  code{background:#111;color:#FFC700;padding:3px 7px;border-radius:6px;font-size:12px;font-family:monospace}
+  .copy{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer}
+  /* FAQ + OWNER */
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:850px){.split{grid-template-columns:1fr}}
+  .box{border:2px solid var(--line);background:#fff;border-radius:16px;padding:18px;box-shadow:4px 4px 0 var(--line)}
+  .box h3{margin-bottom:10px}
+  .qa{border-top:1px solid #eee;padding:10px 0}
+  .qa b{font-size:14px}
+  .qa p{font-size:13px;color:#555}
+  .owner{display:flex;gap:14px;align-items:center}
+  .avatar{width:64px;height:64px;background:var(--green);border:2px solid var(--line);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:28px;box-shadow:3px 3px 0 var(--line)}
+  .footer{border-top:2px solid var(--line);padding:18px 20px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:12px;color:#666;max-width:1100px;margin:0 auto}
+  .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--dark);color:#fff;padding:12px 18px;border-radius:99px;font-weight:600;font-size:13px;display:none;z-index:99;border:2px solid #fff}
+</style>
 </head>
 <body>
 
-  <div class="bg-photo"></div>
-  <div class="bg-overlay"></div>
+<div class="topbar">
+  <div>💬 <b>MROFFLINECONNECT</b> <span style="opacity:.6">— by mrofflinedev</span></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span style="font-size:12px">Server: <b id="serverTxt">Checking...</b></span>
+    <span class="pill"><i></i><span id="liveTxt">Live</span></span>
+  </div>
+</div>
 
-  <div id="musicModal" class="modal-backdrop">
-    <div class="modal-box">
-      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" xmlns="http://w3.org">
-        <rect width="40" height="40" rx="10" fill="#18202c" stroke="#263040" stroke-width="1.5"/>
-        <path d="M10 27V13L15.5 20L21 13V27" stroke="#22c55e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M25 15H30M25 20H29M25 25H30" stroke="#f1f5f9" stroke-width="2.2" stroke-linecap="round"/>
-      </svg>
-      <h2>Audio Preference</h2>
-      <p>Play chill lo-fi background music while pairing your WhatsApp device?</p>
-      <div class="modal-btns">
-        <button class="btn-music-yes" onclick="chooseMusic(true)">Play Music</button>
-        <button class="btn-music-no" onclick="chooseMusic(false)">No Music</button>
+<div class="hero">
+  <div>
+    <span class="badge">🇰🇪 MADE IN HOMABAY • WORKS ON ANY WHATSAPP</span>
+    <h1>Your WhatsApp,<br>on <span>autopilot.</span></h1>
+    <p>Link your number once. The bot views statuses, saves view-once photos, recovers deleted messages, guards your groups and replies with AI — even when your phone is off.</p>
+    <div class="hero-stats">
+      <div><b id="users">—</b><small>Active Users</small></div>
+      <div><b>24/7</b><small>Uptime • Render</small></div>
+      <div><b>~2 sec</b><small>Status View Speed</small></div>
+      <div><b style="color:var(--green)">v2.0</b><small>Latest Build</small></div>
+    </div>
+    <p style="font-size:12px;color:#888;margin-top:14px">No app to install. No QR scanning stress. Just a pairing code — like WhatsApp Web, but for your bot.</p>
+  </div>
+
+  <div class="pair" id="pairCard">
+    <h2>🔗 Link WhatsApp in 30 seconds</h2>
+    <p>Use the number you want the bot to run on. Safaricom / Airtel / Telkom all work.</p>
+    <label>WHATSAPP NUMBER</label>
+    <div class="row" style="margin:6px 0 10px">
+      <input id="phone" placeholder="254712345678" inputmode="numeric">
+      <button class="btn btn-green" id="pairBtn" onclick="getCode()">Get Code →</button>
+    </div>
+    <div id="err" class="err"></div>
+    <div id="codeBox">
+      <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:var(--green)">YOUR PAIRING CODE — EXPIRES IN 30 SECS</div>
+      <div class="code" id="code">••••••••</div>
+      <button class="btn btn-dark" style="margin-top:10px" onclick="copyCode()">📋 Copy Code</button>
+      <div class="tiny">WhatsApp → Settings → Linked Devices → Link a device → <b>Link with phone number instead</b> → Paste code</div>
+    </div>
+    <div style="margin-top:16px;background:#FFF8EC;border:1px solid #eee;border-radius:12px;padding:12px;font-size:12px;line-height:1.7">
+      <b>Stuck?</b><br>
+      1. Make sure number starts with <b>254</b>, not 0<br>
+      2. If code says expired, click Get Code again<br>
+      3. If it says "Already linked", send <code>.alive</code> to your bot — it's already online
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('features',this)">✨ What it does</button>
+    <button class="tab" onclick="showTab('commands',this)">⌨️ Commands</button>
+    <button class="tab" onclick="showTab('how',this)">❓ How it works + FAQ</button>
+    <button class="tab" onclick="showTab('owner',this)">👤 Owner</button>
+  </div>
+
+  <!-- FEATURES -->
+  <div id="features" class="panel active">
+    <div class="grid3">
+      <div class="feat"><div class="icon" style="background:#D1FADF">👁️</div><h3>Auto View Status</h3><p>Every status from your contacts is viewed in ~2 seconds. You never miss who posted what.</p><span class="tag on">● ON BY DEFAULT</span></div>
+      <div class="feat"><div class="icon" style="background:#FFE4F0">👁️‍🗨️</div><h3>Anti ViewOnce</h3><p>Someone sends a view-once photo/video? Bot saves it and resends it as a normal message to you.</p><span class="tag on">● ON BY DEFAULT</span></div>
+      <div class="feat"><div class="icon" style="background:#FFF3C4">🗑️</div><h3>Anti Delete</h3><p>Friend deletes a message after sending? Bot already saved it and shows you what it was.</p><span class="tag on">● ON BY DEFAULT</span></div>
+      <div class="feat"><div class="icon" style="background:#DBEAFE">🛡️</div><h3>Group Guard</h3><p>Antilink (warn/kick), bad words filter, welcome messages, tagall, kick/promote. Bot must be admin.</p><span class="tag">GROUP ADMINS</span></div>
+      <div class="feat"><div class="icon" style="background:#E9D5FF">🧠</div><h3>AI Chat + AI Reply</h3><p>Ask <code>.ai</code> anything, or turn on <code>.aichat on</code> and bot auto-replies to DMs with AI.</p><span class="tag">NEEDS AI_API_KEY</span></div>
+      <div class="feat"><div class="icon" style="background:#FED7AA">🎨</div><h3>Media Tools</h3><p>Sticker maker, text-to-speech, play/song/video search, weather. All from WhatsApp.</p><span class="tag">EVERYONE</span></div>
+    </div>
+    <div style="margin-top:14px;border:2px solid var(--line);background:#111;color:#fff;border-radius:16px;padding:18px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;align-items:center">
+      <div><h3 style="font-size:18px">Privacy: Your chats stay yours.</h3><p style="font-size:13px;color:#aaa">Bot only stores settings + session keys in MongoDB. It does not read your private chats for ads or selling. Owner commands are owner-only.</p></div>
+      <button class="btn btn-yellow" onclick="document.getElementById('phone').focus()">Link My Number →</button>
+    </div>
+  </div>
+
+  <!-- COMMANDS -->
+  <div id="commands" class="panel">
+    <table>
+      <tr><th>COMMAND</th><th>WHAT IT DOES</th><th>WHO</th><th></th></tr>
+      <tr><td><code>.menu</code></td><td>Open main menu with buttons</td><td>Everyone</td><td><button class="copy" onclick="copyTxt('.menu')">Copy</button></td></tr>
+      <tr><td><code>.menu owner</code></td><td>Owner + account controls</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.menu owner')">Copy</button></td></tr>
+      <tr><td><code>.alive</code> / <code>.ping</code></td><td>Check if bot is online + speed</td><td>Everyone</td><td><button class="copy" onclick="copyTxt('.alive')">Copy</button></td></tr>
+      <tr><td><code>.autostatus on/off</code></td><td>Auto view status instantly</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.autostatus on')">Copy</button></td></tr>
+      <tr><td><code>.antiviewonce on/off</code></td><td>Save view-once media</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.antiviewonce on')">Copy</button></td></tr>
+      <tr><td><code>.antidelete on/off</code></td><td>Recover deleted messages</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.antidelete on')">Copy</button></td></tr>
+      <tr><td><code>.mode public/private</code></td><td>Who can use commands</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.mode private')">Copy</button></td></tr>
+      <tr><td><code>.ai your question</code></td><td>Ask AI anything</td><td>Everyone*</td><td><button class="copy" onclick="copyTxt('.ai hello')">Copy</button></td></tr>
+      <tr><td><code>.sticker</code> (reply to image)</td><td>Make sticker from photo</td><td>Everyone</td><td><button class="copy" onclick="copyTxt('.sticker')">Copy</button></td></tr>
+      <tr><td><code>.settings</code></td><td>See all ON/OFF settings</td><td>Owner</td><td><button class="copy" onclick="copyTxt('.settings')">Copy</button></td></tr>
+    </table>
+    <p style="font-size:12px;color:#666;margin-top:10px">* In private mode, only owner can use commands. In public mode, everyone can. Change with <code>.mode public</code>.</p>
+  </div>
+
+  <!-- HOW + FAQ -->
+  <div id="how" class="panel">
+    <div class="split">
+      <div class="box">
+        <h3>🔧 How it works (no jargon)</h3>
+        <div class="qa"><b>1. You link your number</b><p>Bot uses WhatsApp's official Linked Devices system — same as WhatsApp Web. Your number stays yours.</p></div>
+        <div class="qa"><b>2. Render hosts it 24/7</b><p>Bot runs on Render, settings + login saved in MongoDB. Even if Render restarts, it logs back in automatically.</p></div>
+        <div class="qa"><b>3. You control it from WhatsApp</b><p>No other app needed. Send <code>.menu</code> to the bot number and tap buttons.</p></div>
+        <div class="qa"><b>4. It reacts in seconds</b><p>Status → viewed, ViewOnce → saved, Delete → recovered. All in ~2 seconds.</p></div>
+      </div>
+      <div class="box">
+        <h3>❓ Common problems</h3>
+        <div class="qa"><b>Pairing code expired?</b><p>Codes live ~30 secs. Click Get Code again and paste fast.</p></div>
+        <div class="qa"><b>Bot not replying?</b><p>Send <code>.alive</code>. If no reply, check Render → Logs. Or send <code>.mode public</code> if you're not owner.</p></div>
+        <div class="qa"><b>Menu button does nothing?</b><p>Type <code>.menu owner</code> manually — it always works. Buttons depend on WhatsApp version.</p></div>
+        <div class="qa"><b>Bot logged out?</b><p>Link again with a new code. Old session is cleared on logout for safety.</p></div>
       </div>
     </div>
   </div>
 
-  <header>
-    <a href="/" class="brand">
-      <svg width="36" height="36" viewBox="0 0 40 40" fill="none" xmlns="http://w3.org">
-        <rect width="40" height="40" rx="9" fill="#121721" stroke="#263040" stroke-width="1.5"/>
-        <path d="M10 27V13L15.5 20L21 13V27" stroke="#22c55e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M25 15H30M25 20H29M25 25H30" stroke="#f1f5f9" stroke-width="2.2" stroke-linecap="round"/>
-      </svg>
-      <div class="brand-title">
-        <strong>MR OFFLINE DEV</strong>
-        <span>MROFFLINECONNECT v2</span>
-      </div>
-    </a>
-    <button id="musicToggle" class="music-btn" onclick="toggleMusic()">Music: Off</button>
-  </header>
-
-  <main>
-    <div class="card">
-      <div class="status-line">
-        <span class="status-dot"></span>
-        <span>Multi-Session Gateway Ready</span>
-      </div>
-              <h1>Link WhatsApp Account</h1>
-      <p class="lead">Enter your phone number in international format to pair your account with MROFFLINECONNECT.</p>
-
-      <div id="errorBox" class="error-banner"></div>
-
-      <form id="pairForm" onsubmit="requestCode(event)">
-        <label for="phoneInput">Phone Number (254XXXXXXXXX)</label>
-        <input id="phoneInput" type="tel" placeholder="254712345678" required pattern="[0-9]{10,15}" />
-        <button type="submit" class="btn-submit" id="submitBtn">Get Pairing Code</button>
-      </form>
-
-      <div id="loaderBox" class="loader-state">
-        <div class="spinner"></div>
-        <p>Just a minute, your code is being generated...</p>
-        <span>Establishing handshake with WhatsApp servers</span>
-      </div>
-
-      <div id="codeBox" class="result-state">
-        <div class="code-label">Your 8-Digit Pair Code</div>
-        <div id="pairCodeDisplay" class="pair-code">---- ----</div>
-        <div id="countdownDisplay" class="countdown">Expires in 10:00</div>
-        <button type="button" class="btn-copy" onclick="copyCode()" id="copyBtn">Copy Code</button>
-
-        <div class="instructions">
-          1. Open <strong>WhatsApp</strong> on your phone.<br>
-          2. Go to <strong>Linked Devices &rarr; Link a Device</strong>.<br>
-          3. Tap <strong>Link with phone number instead</strong> and enter the code above.
+  <!-- OWNER -->
+  <div id="owner" class="panel">
+    <div class="box">
+      <div class="owner">
+        <div class="avatar">👤</div>
+        <div>
+          <h3 style="font-size:20px">Collins Wawire — mrofflinedev</h3>
+          <p style="font-size:13px;color:#555">Builder • Homabay Dev Hub • Naivasha, Kenya<br>Building WhatsApp tools that actually work for everyday people.</p>
+          <p style="margin-top:8px"><span style="background:#D1FADF;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700">● Available for bot setups</span></p>
         </div>
       </div>
+      <p style="margin-top:14px;font-size:13px;color:#555">This bot started as a personal assistant and grew into MROFFLINECONNECT — a multi-user bot anyone can link. If you want your own bot, a custom menu, or help linking, DM the owner on WhatsApp.</p>
+      <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn btn-green" onclick="copyTxt('MROFFLINECONNECT - link your WhatsApp: '+location.href)">📤 Share This Dashboard</button>
+        <button class="btn btn-yellow" onclick="showTab('commands',document.querySelectorAll('.tab')[1])">See Commands →</button>
+      </div>
     </div>
-  </main>
+  </div>
+</div>
 
-  <footer>
-    Built by <strong>MR OFFLINE DEV</strong> &middot; MROFFLINECONNECT
-  </footer>
+<div class="footer">
+  <span>MROFFLINECONNECT © 2026 • Built by <b>mrofflinedev</b> in Kenya</span>
+  <span>Baileys + MongoDB + Render • <span id="footUsers">—</span> connected now</span>
+</div>
+<div id="toast" class="toast">Copied!</div>
 
-  <script>
-    const musicToggle = document.getElementById('musicToggle');
-    let audioCtx = null;
-    let musicPlaying = false;
-    let chordTimer = null;
-    let countdownInterval = null;
-
-    function startAmbientMusic() {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!audioCtx) {
-        audioCtx = new AudioContextClass();
-      }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
-      if (musicPlaying) return;
-      musicPlaying = true;
-
-      const progression = [
-        { bass: 130.81, notes: [261.63, 329.63, 392.00, 493.88] },
-        { bass: 110.00, notes: [220.00, 261.63, 329.63, 392.00] },
-        { bass: 87.31,  notes: [174.61, 220.00, 261.63, 329.63] },
-        { bass: 98.00,  notes: [196.00, 246.94, 293.66, 392.00] }
-      ];
-      let step = 0;
-
-      const playStep = () => {
-        if (!musicPlaying || !audioCtx) return;
-        const now = audioCtx.currentTime;
-        const current = progression[step % progression.length];
-        step++;
-
-        const bassOsc = audioCtx.createOscillator();
-        const bassGain = audioCtx.createGain();
-        bassOsc.type = 'triangle';
-        bassOsc.frequency.setValueAtTime(current.bass, now);
-        bassGain.gain.setValueAtTime(0.001, now);
-        bassGain.gain.linearRampToValueAtTime(0.22, now + 0.12);
-        bassGain.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
-        bassOsc.connect(bassGain);
-        bassGain.connect(audioCtx.destination);
-        bassOsc.start(now);
-        bassOsc.stop(now + 2.9);
-
-        current.notes.forEach((freq, idx) => {
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          const startAt = now + idx * 0.25;
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, startAt);
-
-          gain.gain.setValueAtTime(0.001, startAt);
-          gain.gain.linearRampToValueAtTime(0.14, startAt + 0.18);
-          gain.gain.exponentialRampToValueAtTime(0.001, startAt + 2.6);
-
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(startAt);
-          osc.stop(startAt + 2.7);
-        });
-      };
-
-      playStep();
-      chordTimer = setInterval(playStep, 3000);
-    }
-
-    function stopAmbientMusic() {
-      musicPlaying = false;
-      clearInterval(chordTimer);
-      if (audioCtx && audioCtx.state === 'running') {
-        audioCtx.suspend();
-      }
-    }
-
-    function chooseMusic(play) {
-      document.getElementById('musicModal').style.display = 'none';
-      musicToggle.style.display = 'inline-flex';
-      if (play) {
-        startAmbientMusic();
-        musicToggle.textContent = 'Music: On';
-      } else {
-        stopAmbientMusic();
-        musicToggle.textContent = 'Music: Off';
-      }
-    }
-
-    function toggleMusic() {
-      if (!musicPlaying) {
-        startAmbientMusic();
-        musicToggle.textContent = 'Music: On';
-      } else {
-        stopAmbientMusic();
-        musicToggle.textContent = 'Music: Off';
-      }
-    }
-
-    async function requestCode(e) {
-      e.preventDefault();
-      const raw = document.getElementById('phoneInput').value.replace(/\D/g, '');
-      const errorBox = document.getElementById('errorBox');
-      errorBox.style.display = 'none';
-
-      if (!raw.startsWith('254') || raw.length !== 12) {
-        errorBox.textContent = 'Enter a valid 12-digit number starting with 254 (e.g. 254712345678).';
-        errorBox.style.display = 'block';
-        return;
-      }
-
-      document.getElementById('pairForm').style.display = 'none';
-      document.getElementById('loaderBox').style.display = 'block';
-
-      try {
-        const res = await fetch('/api/pair', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phoneNumber: raw })
-        });
-        const data = await res.json();
-
-        document.getElementById('loaderBox').style.display = 'none';
-
-        if (!res.ok) {
-          throw new Error(data.error || 'Could not generate pairing code.');
-        }
-
-        if (data.status === 'already_connected' || data.status === 'connected') {
-          document.getElementById('codeBox').style.display = 'block';
-          document.getElementById('pairCodeDisplay').textContent = 'LINKED';
-          document.getElementById('countdownDisplay').textContent = 'This WhatsApp account is already active.';
-          document.getElementById('copyBtn').style.display = 'none';
-          return;
-        }
-
-        document.getElementById('codeBox').style.display = 'block';
-        document.getElementById('pairCodeDisplay').textContent = data.code;
-        startCountdown(data.expiresAt);
-      } catch (err) {
-        document.getElementById('loaderBox').style.display = 'none';
-        document.getElementById('pairForm').style.display = 'block';
-        errorBox.textContent = err.message;
-        errorBox.style.display = 'block';
-      }
-    }
-
-    function startCountdown(expiresAt) {
-      clearInterval(countdownInterval);
-      const display = document.getElementById('countdownDisplay');
-      countdownInterval = setInterval(() => {
-        const remaining = expiresAt - Date.now();
-        if (remaining <= 0) {
-          clearInterval(countdownInterval);
-          display.textContent = 'Code expired. Reload the page to request a new code.';
-          display.style.color = '#f87171';
-          document.getElementById('pairCodeDisplay').style.opacity = '0.35';
-          return;
-        }
-        const mins = String(Math.floor(remaining / 60000)).padStart(2, '0');
-        const secs = String(Math.floor((remaining % 60000) / 1000)).padStart(2, '0');
-        display.textContent = `Expires in ${mins}:${secs}`;
-      }, 1000);
-    }
-
-    function copyCode() {
-      const code = document.getElementById('pairCodeDisplay').textContent.replace(/-/g, '');
-      navigator.clipboard.writeText(code);
-      const btn = document.getElementById('copyBtn');
-      btn.textContent = 'Copied';
-      setTimeout(() => { btn.textContent = 'Copy Code'; }, 2000);
-    }
-  </script>
+<script>
+function showTab(id,btn){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  if(btn) btn.classList.add('active');
+}
+function toast(msg){
+  const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block';
+  setTimeout(()=>t.style.display='none',2000);
+}
+function copyTxt(txt){ navigator.clipboard.writeText(txt); toast('Copied: '+txt); }
+function copyCode(){ copyTxt(document.getElementById('code').textContent); }
+async function checkHealth(){
+  try{
+    const r=await fetch('/health'); const d=await r.json();
+    document.getElementById('users').textContent=d.activeUsers ?? 0;
+    document.getElementById('footUsers').textContent=d.activeUsers ?? 0;
+    document.getElementById('liveTxt').textContent='Live • '+(d.activeUsers ?? 0)+' connected';
+    document.getElementById('serverTxt').textContent='Online';
+  }catch{
+    document.getElementById('liveTxt').textContent='Offline';
+    document.getElementById('serverTxt').textContent='Offline';
+  }
+}
+checkHealth(); setInterval(checkHealth,10000);
+async function getCode(){
+  const phone=document.getElementById('phone').value.trim().replace(/\D/g,'');
+  const err=document.getElementById('err'); const btn=document.getElementById('pairBtn');
+  err.style.display='none';
+  if(phone.length<9){err.textContent='Enter valid number, e.g. 254712345678';err.style.display='block';return;}
+  btn.disabled=true; btn.textContent='Generating...';
+  try{
+    const r=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phoneNumber:phone})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'Failed');
+    document.getElementById('code').textContent=d.pairingCode||d.code||'--------';
+    document.getElementById('codeBox').classList.add('show');
+  }catch(e){err.textContent=e.message;err.style.display='block';}
+  btn.disabled=false; btn.textContent='Get Code →';
+}
+</script>
 </body>
 </html>
-
