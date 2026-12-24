@@ -5,27 +5,30 @@ import sharp from 'sharp';
 import { Sticker, StickerTypes } from 'wa-sticker-formatter';
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { reply } from '../utils/messages.js';
+import { askAI } from '../utils/ai.js';
 
 // Helper: download image/video from quoted message
 async function getQuotedMedia(ctx) {
-  const quoted = ctx.msg.message?.extendedTextMessage?.contextInfo?.quotedMessage
-    || ctx.msg.message?.imageMessage
-    || ctx.msg.message?.videoMessage;
-  if (!quoted) return null;
-
   const msg = ctx.msg.message?.extendedTextMessage?.contextInfo?.quotedMessage || ctx.msg.message;
+  if (!msg) return null;
   const type = msg.imageMessage ? 'image' : msg.videoMessage ? 'video' : null;
   if (!type) return null;
-
   const stream = await downloadContentFromMessage(msg[type], type);
   let buffer = Buffer.from([]);
   for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
   return { buffer, type };
 }
 
-async function getBufferFromUrl(url) {
-  const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 30000 });
-  return Buffer.from(res.data);
+// ===== AI =====
+async function aiCommand(ctx, args, label = 'ai') {
+  const q = args.join(' ');
+  if (!q) return reply(ctx, `Usage: *.${label} your question*`);
+  try {
+    const ans = await askAI(q);
+    await reply(ctx, ans);
+  } catch (e) {
+    await reply(ctx, `Could not complete .${label}: ${e.message}`);
+  }
 }
 
 // ===== SONG =====
@@ -33,30 +36,24 @@ async function songCommand(ctx, args) {
   const query = args.join(' ');
   if (!query) return reply(ctx, 'Usage: *.song Burna Boy - City Boys*');
   await reply(ctx, `🎵 Searching *${query}*...`);
-
   try {
     const search = await yts(query);
     const video = search.videos[0];
     if (!video) return reply(ctx, 'Song not found.');
-
     await ctx.sock.sendMessage(ctx.chat, {
       image: { url: video.thumbnail },
       caption: `🎵 *${video.title}*\n👤 ${video.author.name}\n⏱️ ${video.timestamp}\n\n_Downloading audio..._`
     }, { quoted: ctx.msg });
-
-    // Download audio via ytdl
     const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
     const chunks = [];
     for await (const c of stream) chunks.push(c);
     const buffer = Buffer.concat(chunks);
-
     await ctx.sock.sendMessage(ctx.chat, {
       audio: buffer,
       mimetype: 'audio/mpeg',
       fileName: `${video.title}.mp3`,
       ptt: false
     }, { quoted: ctx.msg });
-
   } catch (e) {
     console.log('song error:', e.message);
     await reply(ctx, 'Could not download song. Try again or try another song.');
@@ -112,8 +109,10 @@ async function editCommand(ctx, mode) {
   } catch (e) { await reply(ctx, 'Edit failed. Try another photo.'); }
 }
 
-// ===== EXPORTS - commands/index.js picks these up =====
+// ===== EXPORTS =====
 export const mediaCommands = [
+  { name: 'ai', description: 'Ask AI', execute: (ctx, args) => aiCommand(ctx, args, 'ai') },
+  { name: 'gpt', description: 'Ask AI', execute: (ctx, args) => aiCommand(ctx, args, 'gpt') },
   { name: 'song', description: 'Download song as MP3', execute: songCommand },
   { name: 'play', description: 'Same as song', execute: songCommand },
   { name: 'tiktok', description: 'Download TikTok video', execute: tiktokCommand },
