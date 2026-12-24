@@ -38,17 +38,56 @@ async function songCommand(ctx, args) {
       image: { url: video.thumbnail },
       caption: `🎵 *${video.title}*\n👤 ${video.author.name}\n⏱️ ${video.timestamp}\n\n_Downloading audio..._`
     }, { quoted: ctx.msg });
-    const { default: ytdl } = await import('@distube/ytdl-core');
-    const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
-    const chunks = [];
-    for await (const c of stream) chunks.push(c);
-    const buffer = Buffer.concat(chunks);
+
+    // Try downloader APIs - YouTube blocks direct ytdl on Render
+    const apis = [
+      `https://api.vreden.my.id/api/ytmp3?url=${encodeURIComponent(video.url)}`,
+      `https://api.davidcyriltech.my.id/download/ytmp3?url=${encodeURIComponent(video.url)}`,
+      `https://apis.davidcyriltech.my.id/download/ytmp3?url=${encodeURIComponent(video.url)}`,
+    ];
+
+    let audioUrl = null;
+    for (const api of apis) {
+      try {
+        const r = await axios.get(api, { timeout: 30000 });
+        audioUrl = r.data?.result?.download?.url
+          || r.data?.result?.url
+          || r.data?.result?.downloadUrl
+          || r.data?.download?.url
+          || r.data?.url;
+        if (audioUrl) {
+          console.log(`✅ Song API worked: ${api.split('/')[2]}`);
+          break;
+        }
+      } catch (e) {
+        console.log(`Song API failed ${api.split('/')[2]}: ${e.message}`);
+      }
+    }
+
+    if (!audioUrl) {
+      // Last resort: try ytdl directly (works sometimes)
+      try {
+        const { default: ytdl } = await import('@distube/ytdl-core');
+        const stream = ytdl(video.url, { filter: 'audioonly', quality: 'highestaudio' });
+        const chunks = [];
+        for await (const c of stream) chunks.push(c);
+        const buffer = Buffer.concat(chunks);
+        await ctx.sock.sendMessage(ctx.chat, { audio: buffer, mimetype: 'audio/mpeg', fileName: `${video.title}.mp3`, ptt: false }, { quoted: ctx.msg });
+        return;
+      } catch (e) {
+        console.log('ytdl fallback failed:', e.message);
+      }
+      return reply(ctx, 'Could not download song. Try again in 1 min or try another song.');
+    }
+
+    const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
     await ctx.sock.sendMessage(ctx.chat, {
-      audio: buffer,
+      audio: Buffer.from(audioRes.data),
       mimetype: 'audio/mpeg',
       fileName: `${video.title}.mp3`,
       ptt: false
     }, { quoted: ctx.msg });
+
   } catch (e) {
     console.log('song error:', e.message);
     await reply(ctx, 'Could not download song. Try again or try another song.');
