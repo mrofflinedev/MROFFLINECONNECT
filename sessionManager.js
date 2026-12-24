@@ -56,32 +56,36 @@ export function getAllSessions() {
   }));
 }
 
+// REQUIRED BY index.js - was missing before
+export function getConnectedCount() {
+  return Array.from(sessions.values()).filter(s => s.status === 'connected').length;
+}
+
+export function getSessionCount() {
+  return sessions.size;
+}
+
 export async function startSession(sessionIdOrPhone, forceNew = false) {
   const sessionId = normalizePhone(sessionIdOrPhone) || 'main';
   const clean = sessionId;
 
-  // If session already running, return it
   if (sessions.has(sessionId) && !forceNew) {
     const existing = sessions.get(sessionId);
     if (existing.pairingCode) return { sessionId, pairingCode: existing.pairingCode };
     return { sessionId, status: existing.status || 'connected' };
   }
 
-  // Kill old socket if forceNew
   if (forceNew && sessions.has(sessionId)) {
     try { sessions.get(sessionId).sock?.end?.(); } catch {}
     sessions.delete(sessionId);
   }
 
-  // ===== Auth State - Mongo first, file fallback =====
   const sessionsDir = path.join(process.cwd(), 'sessions', sessionId);
   if (!fs.existsSync(sessionsDir)) fs.mkdirSync(sessionsDir, { recursive: true });
 
-  // Load creds from Mongo if exists, else use file auth
   const mongoCreds = await loadSession(sessionId);
   const { state, saveCreds } = await useMultiFileAuthState(sessionsDir);
 
-  // If Mongo has creds and file doesn't, restore them
   if (mongoCreds && !state.creds.registered) {
     try {
       Object.assign(state.creds, mongoCreds);
@@ -106,7 +110,6 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
   const sessionObj = { sock, status: 'connecting', pairingCode: null };
   sessions.set(sessionId, sessionObj);
 
-  // Save creds to BOTH file + Mongo on update
   sock.ev.on('creds.update', async () => {
     try {
       await saveCreds();
@@ -116,10 +119,8 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
     }
   });
 
-  // Attach message handlers
   attachHandlers(sock);
 
-  // Connection handling
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
 
@@ -145,7 +146,7 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
     }
   });
 
-  // ===== PAIRING CODE - WAIT FOR SOCKET FIRST (THE FIX) =====
+  // ===== PAIRING CODE - WAIT FOR SOCKET FIRST =====
   if (!state.creds.registered) {
     console.log(`⏳ Waiting for WhatsApp connection for ${clean}...`);
     await waitForSocketReady(sock, 8000);
@@ -176,15 +177,12 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
     return { sessionId, pairingCode: code };
   }
 
-  // Already registered - wait a moment for connection
   await new Promise(r => setTimeout(r, 1000));
   return { sessionId, status: 'connected' };
 }
 
 export async function restoreAllSessions() {
   console.log('♻️ Restoring sessions...');
-  // Try to restore main session from Mongo
-  // Session IDs are phone numbers - we try owner number from config
   const ownerPhone = normalizePhone(config.ownerNumber);
   const candidates = [ownerPhone, 'main'].filter(Boolean);
 
@@ -200,7 +198,6 @@ export async function restoreAllSessions() {
     }
   }
 
-  // Also restore any local sessions folders (for old sessions)
   try {
     const base = path.join(process.cwd(), 'sessions');
     if (fs.existsSync(base)) {
