@@ -56,7 +56,7 @@ export const generalCommands = [
                     : item.includes('Group') ? 'group'
                       : item.includes('Media') ? 'media' : 'ai';
                 return {
-                  id: `mroffline-menu:${sectionId}`,
+                  id: `${config.prefix}menu ${sectionId}`,
                   title: item,
                   description: `${config.prefix}menu ${sectionId}`
                 };

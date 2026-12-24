@@ -1,13 +1,58 @@
 import { jidNormalizedUser } from '@whiskeysockets/baileys';
 
+function unwrap(message = {}) {
+  let m = message;
+  for (let i = 0; i < 5; i++) {
+    if (!m || typeof m !== 'object') break;
+    if (m.viewOnceMessage?.message) { m = m.viewOnceMessage.message; continue; }
+    if (m.viewOnceMessageV2?.message) { m = m.viewOnceMessageV2.message; continue; }
+    if (m.ephemeralMessage?.message) { m = m.ephemeralMessage.message; continue; }
+    if (m.editedMessage?.message) { m = m.editedMessage.message; continue; }
+    if (m.documentWithCaptionMessage?.message) { m = m.documentWithCaptionMessage.message; continue; }
+    break;
+  }
+  return m;
+}
+
 export function getMessageText(message = {}) {
-  return message.conversation
-    || message.extendedTextMessage?.text
-    || message.imageMessage?.caption
-    || message.videoMessage?.caption
-    || message.documentMessage?.caption
-    || message.buttonsResponseMessage?.selectedDisplayText
-    || message.listResponseMessage?.title
+  const m = unwrap(message);
+
+  // LIST CLICK - use selectedRowId, NOT title
+  if (m.listResponseMessage) {
+    const id = m.listResponseMessage.selectedRowId || '';
+    // Old menu: "mroffline-menu:owner" -> ".menu owner"
+    if (id.startsWith('mroffline-menu:')) {
+      return `.menu ${id.split(':')[1]}`;
+    }
+    return id || m.listResponseMessage.title || '';
+  }
+
+  // BUTTON CLICK - use selectedButtonId, NOT display text
+  if (m.buttonsResponseMessage) {
+    return m.buttonsResponseMessage.selectedButtonId
+      || m.buttonsResponseMessage.selectedDisplayText
+      || '';
+  }
+
+  if (m.templateButtonReplyMessage) {
+    return m.templateButtonReplyMessage.selectedId
+      || m.templateButtonReplyMessage.selectedDisplayText
+      || '';
+  }
+
+  if (m.interactiveResponseMessage) {
+    return m.interactiveResponseMessage.body?.text
+      || m.interactiveResponseMessage.body?.id
+      || '';
+  }
+
+  return m.conversation
+    || m.extendedTextMessage?.text
+    || m.imageMessage?.caption
+    || m.videoMessage?.caption
+    || m.documentMessage?.caption
+    || m.stickerMessage?.caption
+    || m.pollUpdateMessage?.name
     || '';
 }
 
@@ -20,11 +65,18 @@ export function numberFromJid(jid = '') {
 }
 
 export function mentionedJids(message) {
-  return message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+  const m = unwrap(message);
+  return m?.extendedTextMessage?.contextInfo?.mentionedJid
+    || m?.imageMessage?.contextInfo?.mentionedJid
+    || m?.videoMessage?.contextInfo?.mentionedJid
+    || [];
 }
 
 export function quotedMessage(message) {
-  const context = message?.extendedTextMessage?.contextInfo;
+  const m = unwrap(message);
+  const context = m?.extendedTextMessage?.contextInfo
+    || m?.imageMessage?.contextInfo
+    || m?.videoMessage?.contextInfo;
   return context?.quotedMessage
     ? { message: context.quotedMessage, participant: context.participant }
     : null;
