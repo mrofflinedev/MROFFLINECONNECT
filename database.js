@@ -162,35 +162,45 @@ export async function clearWarnings(groupJid, userJid) {
   await Warning.deleteOne({ _id: `${groupJid}:${userJid}` });
 }
 
+// ================= FIXED BUFFER ENCODING =================
+// Baileys keys are Uint8Array / Buffer. We must convert them to base64
+// BEFORE JSON.stringify, otherwise Buffer.toJSON() corrupts them.
+function toBase64Object(value) {
+  if (Buffer.isBuffer(value)) {
+    return { __type: 'Buffer', data: value.toString('base64') };
+  }
+  if (value instanceof Uint8Array) {
+    return { __type: 'Buffer', data: Buffer.from(value).toString('base64') };
+  }
+  // Buffer already converted by toJSON() -> { type: 'Buffer', data: [1,2,3] }
+  if (value && typeof value === 'object' && value.type === 'Buffer' && Array.isArray(value.data)) {
+    return { __type: 'Buffer', data: Buffer.from(value.data).toString('base64') };
+  }
+  return value;
+}
+
 function encode(value) {
-  return JSON.stringify(value, BufferJSON.replacer);
+  return JSON.stringify(value, (_key, v) => toBase64Object(v));
 }
 
 function decode(value) {
-  return JSON.parse(value, BufferJSON.reviver);
+  if (!value) return null;
+  if (typeof value !== 'string') return value;
+  return JSON.parse(value, (_key, v) => {
+    if (v && typeof v === 'object' && v.__type === 'Buffer' && typeof v.data === 'string') {
+      return Buffer.from(v.data, 'base64');
+    }
+    // Legacy: old docs saved with old format { type: 'Buffer', data: 'base64string' }
+    if (v && typeof v === 'object' && v.type === 'Buffer' && typeof v.data === 'string') {
+      return Buffer.from(v.data, 'base64');
+    }
+    return v;
+  });
 }
 
-const BufferJSON = {
-  replacer: (_key, value) => {
-    if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-      return { type: 'Buffer', data: Buffer.from(value).toString('base64') };
-    }
-    if (value?.type === 'Buffer' && Array.isArray(value.data)) {
-      return { type: 'Buffer', data: Buffer.from(value.data).toString('base64') };
-    }
-    return value;
-  },
-  reviver: (_key, value) => {
-    if (value?.type === 'Buffer' && typeof value.data === 'string') {
-      return Buffer.from(value.data, 'base64');
-    }
-    return value;
-  }
-};
-
 export async function useMongoAuthState() {
-  let creds = await AuthDocument.findById('creds').lean();
-  const stateCreds = creds ? decode(creds.value) : initAuthCreds();
+  const credsDoc = await AuthDocument.findById('creds').lean();
+  const stateCreds = credsDoc ? decode(credsDoc.value) : initAuthCreds();
   let credentialWrite = Promise.resolve();
 
   const keys = {
@@ -213,7 +223,7 @@ export async function useMongoAuthState() {
       for (const [type, entries] of Object.entries(data)) {
         for (const [id, value] of Object.entries(entries)) {
           const _id = `key:${type}:${id}`;
-          if (value === null) {
+          if (value == null) {
             operations.push({ deleteOne: { filter: { _id } } });
           } else {
             operations.push({
@@ -256,7 +266,11 @@ export async function useMultiUserMongoAuthState(sessionId) {
   const readData = async (keyId) => {
     const doc = await MultiSession.findOne({ sessionId, keyId }).lean();
     if (!doc) return null;
-    return decode(doc.data);
+    try {
+      return decode(doc.data);
+    } catch {
+      return null;
+    }
   };
 
   const removeData = async (keyId) => {
@@ -276,7 +290,9 @@ export async function useMultiUserMongoAuthState(sessionId) {
             ids.map(async (id) => {
               let value = await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
-                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+                try {
+                  value = proto.Message.AppStateSyncKeyData.fromObject(value);
+                } catch {}
               }
               data[id] = value;
             })
@@ -306,6 +322,15 @@ export async function useMultiUserMongoAuthState(sessionId) {
 }
 
 export async function getActiveSessionIds() {
-  const docs = await MultiSession.find({ keyId: 'creds' }).select('sessionId').lean();
-  return docs.map((d) => d.sessionId);
+  // Only restore sessions that actually finished pairing (registered = true)
+  // Old code restored half-paired sessions too, causing instant 401 / disconnect loops
+  const docs = await MultiSession.find({ keyId: 'creds' }).select('sessionId data').lean();
+  const ids = [];
+  for (const d of docs) {
+    try {
+      const creds = decode(d.data);
+      if (creds?.registered) ids.push(d.sessionId);
+    } catch {}
+  }
+  return ids;
 }

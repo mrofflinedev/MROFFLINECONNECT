@@ -26,23 +26,37 @@ async function getWaVersion() {
   }
 }
 
+function clearPresenceTimer(number) {
+  const t = presenceTimers.get(number);
+  if (t) clearInterval(t);
+  presenceTimers.delete(number);
+}
+
+function clearExpiryTimer(number) {
+  const t = expiryTimers.get(number);
+  if (t) clearTimeout(t);
+  expiryTimers.delete(number);
+}
+
 export async function startSession(phoneNumber, isNewPairing = false) {
-  const cleanNumber = phoneNumber.replace(/\D/g, '');
+  const cleanNumber = String(phoneNumber || '').replace(/\D/g, '');
   if (cleanNumber.length < 10 || cleanNumber.length > 15) {
     throw new Error('Invalid phone number format. Use international format e.g. 254712345678');
   }
 
+  // 1. Kill any existing socket for this number first
   if (activeSockets.has(cleanNumber)) {
     const existing = activeSockets.get(cleanNumber);
     if (existing?.user && !isNewPairing) {
       return { status: 'already_connected', number: cleanNumber };
     }
-    try {
-      existing.end(new Error('Restarting session'));
-    } catch {}
+    try { existing.end(new Error('Restarting session')); } catch {}
     activeSockets.delete(cleanNumber);
   }
+  clearPresenceTimer(cleanNumber);
+  clearExpiryTimer(cleanNumber);
 
+  // 2. For new pairing, wipe old creds from MongoDB
   if (isNewPairing) {
     const tempAuth = await useMultiUserMongoAuthState(cleanNumber);
     await tempAuth.clearSession();
@@ -51,8 +65,9 @@ export async function startSession(phoneNumber, isNewPairing = false) {
   const { state, saveCreds, clearSession } = await useMultiUserMongoAuthState(cleanNumber);
   const version = await getWaVersion();
 
-  // Track pending MongoDB credential writes so 515 reconnects never read stale creds
+  // Track pending MongoDB writes so 515 reconnect never reads stale creds
   let pendingSave = Promise.resolve();
+  let isPairingFlow = isNewPairing && !state.creds.registered;
 
   const sock = makeWASocket({
     ...(version ? { version } : {}),
@@ -80,17 +95,26 @@ export async function startSession(phoneNumber, isNewPairing = false) {
       .catch((err) => logger.error({ err, user: cleanNumber }, 'Failed saving creds'));
   });
 
+  // 3. Wait for handshake - DO NOT reject on 515, that's normal
   const readyForPairing = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('WhatsApp handshake timed out. Try again.')), 20000);
+    const timeout = setTimeout(() => reject(new Error('WhatsApp handshake timed out. Try again.')), 30000);
     const listener = ({ connection, lastDisconnect }) => {
       if (connection === 'connecting' || connection === 'open') {
         clearTimeout(timeout);
         sock.ev.off('connection.update', listener);
         resolve();
       } else if (connection === 'close') {
+        const code = lastDisconnect?.error?.output?.statusCode;
+        // 515 / restartRequired = WhatsApp closing to apply new creds - NOT an error
+        if (code === 515 || code === DisconnectReason.restartRequired) {
+          clearTimeout(timeout);
+          sock.ev.off('connection.update', listener);
+          resolve();
+          return;
+        }
         clearTimeout(timeout);
         sock.ev.off('connection.update', listener);
-        reject(new Error(`Connection closed early (${lastDisconnect?.error?.output?.statusCode || 'unknown'})`));
+        reject(new Error(`Connection closed early (${code || 'unknown'})`));
       }
     };
     sock.ev.on('connection.update', listener);
@@ -98,11 +122,11 @@ export async function startSession(phoneNumber, isNewPairing = false) {
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
     if (connection === 'open') {
-      clearTimeout(expiryTimers.get(cleanNumber));
-      expiryTimers.delete(cleanNumber);
+      clearExpiryTimer(cleanNumber);
+      isPairingFlow = false;
       logger.info({ user: cleanNumber }, 'WhatsApp account linked and active!');
 
-      clearInterval(presenceTimers.get(cleanNumber));
+      clearPresenceTimer(cleanNumber);
       const timer = setInterval(() => {
         maintainPresence(sock).catch(() => {});
       }, 4 * 60 * 1000);
@@ -111,51 +135,72 @@ export async function startSession(phoneNumber, isNewPairing = false) {
     }
 
     if (connection === 'close') {
-      clearInterval(presenceTimers.get(cleanNumber));
-      presenceTimers.delete(cleanNumber);
+      clearPresenceTimer(cleanNumber);
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       logger.warn({ user: cleanNumber, statusCode }, 'Session connection closed');
 
+      // Logged out from phone - wipe DB
       if (statusCode === DisconnectReason.loggedOut) {
         logger.warn({ user: cleanNumber }, 'Session logged out. Cleaning up database...');
         activeSockets.delete(cleanNumber);
+        clearExpiryTimer(cleanNumber);
         await clearSession();
         return;
       }
 
-      // Wait for MongoDB credential write to finish before reconnecting on 515
+      // 401 = bad creds, don't loop forever
+      if (statusCode === DisconnectReason.badSession) {
+        activeSockets.delete(cleanNumber);
+        clearExpiryTimer(cleanNumber);
+        await clearSession();
+        return;
+      }
+
+      // Wait for MongoDB write to finish BEFORE reconnecting
       await pendingSave;
+
       const isPairingRestart = statusCode === DisconnectReason.restartRequired || statusCode === 515;
-      if (isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber)) {
+      const shouldReconnect = isPairingRestart || state.creds.registered || expiryTimers.has(cleanNumber);
+
+      if (shouldReconnect) {
+        // If we are in pairing flow, user just entered code - reconnect fast
         const waitMs = isPairingRestart ? 500 : 2500;
-        setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
+        // Don't reconnect if this socket was replaced
+        if (activeSockets.get(cleanNumber) === sock) {
+          activeSockets.delete(cleanNumber);
+          setTimeout(() => startSession(cleanNumber, false).catch(() => {}), waitMs);
+        }
+      } else {
+        activeSockets.delete(cleanNumber);
       }
     }
   });
 
+  // 4. Generate pairing code
   if (!state.creds.registered && isNewPairing) {
     await readyForPairing;
-    await new Promise((r) => setTimeout(r, 1500));
+    // Small delay so socket is fully ready
+    await new Promise((r) => setTimeout(r, 1000));
     const rawCode = await sock.requestPairingCode(cleanNumber);
     const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
 
-    clearTimeout(expiryTimers.get(cleanNumber));
+    // REAL WhatsApp expiry is ~60 seconds, not 10 minutes
+    clearExpiryTimer(cleanNumber);
     const expTimer = setTimeout(async () => {
-      if (!sock.user) {
-        logger.info({ user: cleanNumber }, 'Pairing code expired after 10 minutes.');
-        try {
-          sock.end(new Error('Pairing code expired'));
-        } catch {}
+      if (!sock.user && activeSockets.get(cleanNumber) === sock) {
+        logger.info({ user: cleanNumber }, 'Pairing code expired after 60 seconds.');
+        try { sock.end(new Error('Pairing code expired')); } catch {}
         activeSockets.delete(cleanNumber);
         await clearSession();
       }
-    }, 10 * 60 * 1000);
+    }, 60 * 1000);
     expiryTimers.set(cleanNumber, expTimer);
 
     return {
       status: 'pairing',
       code: formattedCode,
-      expiresAt: Date.now() + 10 * 60 * 1000
+      expiresAt: Date.now() + 60 * 1000,
+      expiresInSeconds: 60
     };
   }
 
