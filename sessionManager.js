@@ -1,194 +1,238 @@
-import {
-  makeWASocket,
-  useMultiFileAuthState,
+import makeWASocket, {
+  DisconnectReason,
   fetchLatestBaileysVersion,
-  makeCacheableSignalKeyStore,
-  DisconnectReason
+  useMultiFileAuthState
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
-import { getAllSettings, saveSession } from './database.js';
-import { handleMessage } from './handler.js';
+import { attachHandlers } from './handler.js';
+import {
+  saveSession,
+  loadSession,
+  deleteSession,
+  getAllSettings
+} from './database.js';
 
-const sessions = new Map();
-// AntiDelete cache: msgId -> { chat, sender, text, message }
-const messageCache = new Map();
 const logger = pino({ level: config.logLevel });
+const sessions = new Map();
 
-export function getConnectedCount() {
-  let count = 0;
-  for (const s of sessions.values()) if (s.sock?.user) count++;
-  return count;
+// Wait for Baileys socket to be ready before requestPairingCode
+async function waitForSocketReady(sock, timeoutMs = 8000) {
+  if (sock.ws?.readyState === 1) return true;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (val) => { if (!done) { done = true; resolve(val); } };
+    const onUpdate = (update) => {
+      if (update.connection === 'connecting' || update.connection === 'open') {
+        sock.ev.off('connection.update', onUpdate);
+        finish(true);
+      }
+    };
+    sock.ev.on('connection.update', onUpdate);
+    setTimeout(() => {
+      sock.ev.off('connection.update', onUpdate);
+      finish(sock.ws?.readyState === 1);
+    }, timeoutMs);
+  });
 }
 
-function getTextFromMessage(message = {}) {
-  if (!message) return '';
-  return message.conversation
-    || message.extendedTextMessage?.text
-    || message.imageMessage?.caption
-    || message.videoMessage?.caption
-    || message.documentMessage?.caption
-    || message.stickerMessage?.caption
-    || '[media]';
+function normalizePhone(phone) {
+  let n = String(phone || '').replace(/\D/g, '');
+  if (n.startsWith('0')) n = '254' + n.slice(1);
+  return n;
 }
 
-function getViewOnceInner(message = {}) {
-  // Unwrap ephemeral + viewOnce
-  let m = message;
-  if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
-  return m.viewOnceMessage?.message
-    || m.viewOnceMessageV2?.message
-    || m.viewOnceMessageV2Extension?.message
-    || null;
+export function getSession(sessionId) {
+  return sessions.get(sessionId);
 }
 
-export async function startSession(phoneNumber, forceNew = false) {
-  const clean = phoneNumber.replace(/\D/g, '');
-  const sessionId = clean;
-  if (sessions.has(sessionId) && !forceNew) return { sessionId, status: 'exists' };
+export function getAllSessions() {
+  return Array.from(sessions.entries()).map(([id, s]) => ({
+    sessionId: id,
+    status: s.status || 'unknown',
+    user: s.sock?.user?.id || null
+  }));
+}
 
-  const authPath = path.join(process.cwd(), 'sessions', sessionId);
-  fs.mkdirSync(authPath, { recursive: true });
-  const { state, saveCreds } = await useMultiFileAuthState(authPath);
+export async function startSession(sessionIdOrPhone, forceNew = false) {
+  const sessionId = normalizePhone(sessionIdOrPhone) || 'main';
+  const clean = sessionId;
+
+  // If session already running, return it
+  if (sessions.has(sessionId) && !forceNew) {
+    const existing = sessions.get(sessionId);
+    if (existing.pairingCode) return { sessionId, pairingCode: existing.pairingCode };
+    return { sessionId, status: existing.status || 'connected' };
+  }
+
+  // Kill old socket if forceNew
+  if (forceNew && sessions.has(sessionId)) {
+    try { sessions.get(sessionId).sock?.end?.(); } catch {}
+    sessions.delete(sessionId);
+  }
+
+  // ===== Auth State - Mongo first, file fallback =====
+  const sessionsDir = path.join(process.cwd(), 'sessions', sessionId);
+  if (!fs.existsSync(sessionsDir)) fs.mkdirSync(sessionsDir, { recursive: true });
+
+  // Load creds from Mongo if exists, else use file auth
+  const mongoCreds = await loadSession(sessionId);
+  const { state, saveCreds } = await useMultiFileAuthState(sessionsDir);
+
+  // If Mongo has creds and file doesn't, restore them
+  if (mongoCreds && !state.creds.registered) {
+    try {
+      Object.assign(state.creds, mongoCreds);
+      console.log(`♻️ Restored session ${sessionId} from MongoDB`);
+    } catch {}
+  }
+
   const { version } = await fetchLatestBaileysVersion();
 
   const sock = makeWASocket({
     version,
-    logger: pino({ level: 'silent' }),
-    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+    logger,
+    auth: state,
     printQRInTerminal: false,
-    browser: ['MROFFLINECONNECT', 'Chrome', '1.0'],
+    browser: ['MROFFLINE CONNECT', 'Chrome', '1.0.0'],
     syncFullHistory: false,
     markOnlineOnConnect: true,
+    generateHighQualityLinkPreview: true,
+    getMessage: async () => undefined,
   });
 
-  sessions.set(sessionId, { sock, phoneNumber: clean });
-  sock.ev.on('creds.update', saveCreds);
+  const sessionObj = { sock, status: 'connecting', pairingCode: null };
+  sessions.set(sessionId, sessionObj);
 
+  // Save creds to BOTH file + Mongo on update
+  sock.ev.on('creds.update', async () => {
+    try {
+      await saveCreds();
+      await saveSession(sessionId, state.creds);
+    } catch (e) {
+      console.log('creds.update save error:', e.message);
+    }
+  });
+
+  // Attach message handlers
+  attachHandlers(sock);
+
+  // Connection handling
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
+
     if (connection === 'open') {
-      logger.info(`✅ Connected: ${clean}`);
+      sessionObj.status = 'connected';
+      sessionObj.pairingCode = null;
+      console.log(`✅ Connected: ${sock.user?.id} (session ${sessionId})`);
       try { await saveSession(sessionId, state.creds); } catch {}
     }
+
     if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) {
-        setTimeout(() => startSession(phoneNumber, true), 5000);
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+      console.log(`🔌 Connection closed for ${sessionId}, code=${statusCode}, reconnect=${shouldReconnect}`);
+      sessionObj.status = 'disconnected';
+      sessions.delete(sessionId);
+      if (shouldReconnect) {
+        setTimeout(() => startSession(sessionId).catch(e => console.log('Reconnect failed:', e.message)), 3000);
+      } else {
+        await deleteSession(sessionId);
+        try { fs.rmSync(sessionsDir, { recursive: true, force: true }); } catch {}
       }
     }
   });
 
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
-    let settings;
-    try { settings = await getAllSettings(); } catch { settings = {}; }
-
-    for (const msg of messages) {
-      try {
-        if (!msg.message) continue;
-        const chat = msg.key.remoteJid;
-        const sender = msg.key.participant || msg.key.remoteJid;
-
-        // ===== 1. AUTO VIEW STATUS - INSTANT =====
-        if (chat === 'status@broadcast') {
-          if (settings.autostatus && !msg.key.fromMe) {
-            try { await sock.readMessages([msg.key]); } catch {}
-            // Auto-like status if autolike is on
-            if (settings.autolike) {
-              try {
-                await sock.sendMessage(chat, { react: { key: msg.key, text: settings.autolikeEmoji || '❤️' } });
-              } catch {}
-            }
-          }
-          continue; // never run commands on status
-        }
-
-        // ===== 2. ANTI DELETE - Detect REVOKE =====
-        const proto = msg.message?.protocolMessage;
-        if (proto?.type === 0 && proto?.key?.id) {
-          if (settings.antidelete) {
-            const cached = messageCache.get(proto.key.id);
-            if (cached) {
-              const deleter = sender;
-              // Send to same chat
-              await sock.sendMessage(cached.chat, {
-                text: `🗑️ *Anti Delete*\n@${deleter.split('@')[0]} deleted a message:\n\n${cached.text}`
-              }, { mentions: [deleter] });
-              // If it was media, resend media too
-              if (cached.message && cached.text === '[media]') {
-                try { await sock.sendMessage(cached.chat, cached.message); } catch {}
-              }
-              // Also to owner DM if deleted in group
-              if (cached.chat.endsWith('@g.us')) {
-                try {
-                  await sock.sendMessage(config.ownerJid, {
-                    text: `🗑️ *Anti Delete* in ${cached.chat}\n@${deleter.split('@')[0]} deleted:\n\n${cached.text}`
-                  }, { mentions: [deleter] });
-                } catch {}
-              }
-            }
-          }
-          continue;
-        }
-
-        // ===== 3. SAVE TO CACHE FOR ANTI DELETE =====
-        if (settings.antidelete && msg.key.id && !msg.key.fromMe) {
-          messageCache.set(msg.key.id, {
-            chat,
-            sender,
-            text: getTextFromMessage(msg.message),
-            message: JSON.parse(JSON.stringify(msg.message || {})),
-            time: Date.now()
-          });
-          if (messageCache.size > 1000) {
-            const first = messageCache.keys().next().value;
-            messageCache.delete(first);
-          }
-        }
-
-        // ===== 4. ANTI VIEW ONCE =====
-        if (settings.antiviewonce && !msg.key.fromMe) {
-          const inner = getViewOnceInner(msg.message);
-          if (inner) {
-            const from = sender;
-            await sock.sendMessage(chat, {
-              text: `👁️ *Anti ViewOnce*\nFrom: @${from.split('@')[0]}\n_Saved below:_`
-            }, { mentions: [from] });
-            await sock.sendMessage(chat, inner);
-            // Also forward to owner so you never miss it
-            if (chat !== config.ownerJid) {
-              await sock.sendMessage(config.ownerJid, {
-                text: `👁️ *Anti ViewOnce*\nFrom: @${from.split('@')[0]} in ${chat}`
-              }, { mentions: [from] });
-              await sock.sendMessage(config.ownerJid, inner);
-            }
-          }
-        }
-
-        // ===== 5. NORMAL COMMANDS =====
-        await handleMessage(sock, msg, { sessionId });
-
-      } catch (e) {
-        logger.error({ err: e }, 'upsert handler error');
-      }
-    }
-  });
-
-  // ===== PAIRING CODE =====
+  // ===== PAIRING CODE - WAIT FOR SOCKET FIRST (THE FIX) =====
   if (!state.creds.registered) {
-    const code = await sock.requestPairingCode(clean);
+    console.log(`⏳ Waiting for WhatsApp connection for ${clean}...`);
+    await waitForSocketReady(sock, 8000);
+    await new Promise(r => setTimeout(r, 2000));
+
+    let code = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        code = await sock.requestPairingCode(clean);
+        console.log(`✅ Pairing code generated (attempt ${attempt}) for ${clean}`);
+        break;
+      } catch (e) {
+        console.log(`Pairing attempt ${attempt} failed: ${e.message}, retrying...`);
+        if (attempt < 3) {
+          await waitForSocketReady(sock, 5000);
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
+    }
+
+    if (!code) {
+      sessions.delete(sessionId);
+      throw new Error('Could not generate pairing code. Socket not connected. Try again.');
+    }
+
+    sessionObj.pairingCode = code;
+    sessionObj.status = 'pairing';
     return { sessionId, pairingCode: code };
   }
+
+  // Already registered - wait a moment for connection
+  await new Promise(r => setTimeout(r, 1000));
   return { sessionId, status: 'connected' };
 }
 
 export async function restoreAllSessions() {
-  const dir = path.join(process.cwd(), 'sessions');
-  if (!fs.existsSync(dir)) return;
-  for (const folder of fs.readdirSync(dir)) {
-    try { await startSession(folder, false); } catch {}
+  console.log('♻️ Restoring sessions...');
+  // Try to restore main session from Mongo
+  // Session IDs are phone numbers - we try owner number from config
+  const ownerPhone = normalizePhone(config.ownerNumber);
+  const candidates = [ownerPhone, 'main'].filter(Boolean);
+
+  for (const id of candidates) {
+    try {
+      const creds = await loadSession(id);
+      if (creds?.registered) {
+        console.log(`Found saved session for ${id}, restoring...`);
+        await startSession(id);
+      }
+    } catch (e) {
+      console.log(`Restore ${id} failed:`, e.message);
+    }
   }
+
+  // Also restore any local sessions folders (for old sessions)
+  try {
+    const base = path.join(process.cwd(), 'sessions');
+    if (fs.existsSync(base)) {
+      const dirs = fs.readdirSync(base).filter(d => {
+        try { return fs.statSync(path.join(base, d)).isDirectory(); } catch { return false; }
+      });
+      for (const dir of dirs) {
+        if (sessions.has(dir)) continue;
+        try {
+          const credsFile = path.join(base, dir, 'creds.json');
+          if (fs.existsSync(credsFile)) {
+            const data = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+            if (data?.registered) {
+              console.log(`Found local session ${dir}, restoring...`);
+              await startSession(dir);
+            }
+          }
+        } catch {}
+      }
+    }
+  } catch (e) { console.log('Local restore scan failed:', e.message); }
+
+  console.log(`♻️ Restore done. Active sessions: ${sessions.size}`);
+  return sessions.size;
+}
+
+export async function logoutSession(sessionId) {
+  const s = sessions.get(sessionId);
+  if (s?.sock) {
+    try { await s.sock.logout(); } catch {}
+  }
+  sessions.delete(sessionId);
+  await deleteSession(sessionId);
+  return true;
 }
