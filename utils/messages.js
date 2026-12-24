@@ -8,7 +8,6 @@ function unwrap(message = {}) {
     if (m.viewOnceMessageV2?.message) { m = m.viewOnceMessageV2.message; continue; }
     if (m.ephemeralMessage?.message) { m = m.ephemeralMessage.message; continue; }
     if (m.editedMessage?.message) { m = m.editedMessage.message; continue; }
-    if (m.documentWithCaptionMessage?.message) { m = m.documentWithCaptionMessage.message; continue; }
     break;
   }
   return m;
@@ -17,17 +16,14 @@ function unwrap(message = {}) {
 export function getMessageText(message = {}) {
   const m = unwrap(message);
 
-  // LIST CLICK - use selectedRowId, NOT title
+  // LIST CLICK - MUST read selectedRowId, NOT title
   if (m.listResponseMessage) {
     const id = m.listResponseMessage.selectedRowId || '';
-    // Old menu: "mroffline-menu:owner" -> ".menu owner"
-    if (id.startsWith('mroffline-menu:')) {
-      return `.menu ${id.split(':')[1]}`;
-    }
+    if (id.startsWith('mroffline-menu:')) return `.menu ${id.split(':')[1]}`;
     return id || m.listResponseMessage.title || '';
   }
 
-  // BUTTON CLICK - use selectedButtonId, NOT display text
+  // BUTTON CLICK - MUST read selectedButtonId, NOT display text
   if (m.buttonsResponseMessage) {
     return m.buttonsResponseMessage.selectedButtonId
       || m.buttonsResponseMessage.selectedDisplayText
@@ -51,37 +47,20 @@ export function getMessageText(message = {}) {
     || m.imageMessage?.caption
     || m.videoMessage?.caption
     || m.documentMessage?.caption
-    || m.stickerMessage?.caption
-    || m.pollUpdateMessage?.name
     || '';
 }
 
-export function normalizeJid(jid = '') {
-  return jidNormalizedUser(jid);
-}
-
-export function numberFromJid(jid = '') {
-  return jid.split('@')[0].split(':')[0].replace(/\D/g, '');
-}
-
+export function normalizeJid(jid = '') { return jidNormalizedUser(jid); }
+export function numberFromJid(jid = '') { return jid.split('@')[0].split(':')[0].replace(/\D/g, ''); }
 export function mentionedJids(message) {
   const m = unwrap(message);
-  return m?.extendedTextMessage?.contextInfo?.mentionedJid
-    || m?.imageMessage?.contextInfo?.mentionedJid
-    || m?.videoMessage?.contextInfo?.mentionedJid
-    || [];
+  return m?.extendedTextMessage?.contextInfo?.mentionedJid || [];
 }
-
 export function quotedMessage(message) {
   const m = unwrap(message);
-  const context = m?.extendedTextMessage?.contextInfo
-    || m?.imageMessage?.contextInfo
-    || m?.videoMessage?.contextInfo;
-  return context?.quotedMessage
-    ? { message: context.quotedMessage, participant: context.participant }
-    : null;
+  const context = m?.extendedTextMessage?.contextInfo;
+  return context?.quotedMessage ? { message: context.quotedMessage, participant: context.participant } : null;
 }
-
 export function extractTargetJid(ctx, args = []) {
   const mention = mentionedJids(ctx.msg.message)[0];
   if (mention) return normalizeJid(mention);
@@ -93,11 +72,9 @@ export function extractTargetJid(ctx, args = []) {
   const number = args.join('').replace(/\D/g, '');
   return number ? `${number}@s.whatsapp.net` : null;
 }
-
 export async function reply(ctx, text, options = {}) {
   return ctx.sock.sendMessage(ctx.chat, { text }, { quoted: ctx.msg, ...options });
 }
-
 export function splitPipe(text) {
   const index = text.indexOf('|');
   if (index < 0) return null;
