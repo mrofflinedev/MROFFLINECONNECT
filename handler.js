@@ -27,6 +27,20 @@ const logger = pino({ level: config.logLevel });
 const linkPattern = /(?:https?:\/\/|www\.)\S+|(?:chat\.whatsapp\.com|wa\.me)\/\S+/i;
 const strikeLimit = 3;
 
+// Normalize any Kenyan / international number to 254... format
+// 0712345678 -> 254712345678
+// +254712345678 -> 254712345678
+// 254712345678 -> 254712345678
+function normalizeNumber(num) {
+  if (!num) return '';
+  let n = String(num).replace(/\D/g, '');
+  if (n.startsWith('0')) n = '254' + n.slice(1);
+  if (n.startsWith('2540')) n = '254' + n.slice(4);
+  return n;
+}
+
+const ownerNumberNormalized = normalizeNumber(config.ownerNumber);
+
 export function attachHandlers(sock) {
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
@@ -71,17 +85,21 @@ async function handleMessage(sock, msg) {
   const currentSettings = await getAllSettings();
   await handleAutoViewOnce(sock, msg, currentSettings.antiviewonce !== false);
 
-  const connectedUserNumber = numberFromJid(sock.user?.id || '');
+  const connectedUserNumber = normalizeNumber(numberFromJid(sock.user?.id || ''));
   const sender = normalizeJid(msg.key.fromMe ? sock.user?.id || chat : msg.key.participant || chat);
-  const senderNumber = numberFromJid(sender);
+  const senderNumber = normalizeNumber(numberFromJid(sender));
 
-  // Multi-user owner check: the linked account owner (fromMe / own number) OR global owner
+  // FIXED owner check - handles 07... vs 254... vs +254...
   const isOwner = Boolean(msg.key.fromMe)
     || (connectedUserNumber && senderNumber === connectedUserNumber)
-    || senderNumber === config.ownerNumber;
+    || (ownerNumberNormalized && senderNumber === ownerNumberNormalized);
 
   const text = getMessageText(msg.message).trim();
   const isGroup = chat.endsWith('@g.us');
+
+  // DEBUG - shows in Render Logs for every message
+  console.log(`[HANDLER] from=${senderNumber} isOwner=${isOwner} mode=${currentSettings.mode} text="${text}" prefix="${config.prefix}" isGroup=${isGroup} fromMe=${msg.key.fromMe}`);
+
   const ctx = {
     sock,
     msg,
@@ -105,16 +123,29 @@ async function handleMessage(sock, msg) {
 
     // Handle .vv command directly
     if (cmdName === 'vv') {
-      if (currentSettings.mode === 'private' && !isOwner) return;
+      if (currentSettings.mode === 'private' && !isOwner) {
+        console.log(`[HANDLER] Blocked .vv - private mode, not owner`);
+        return;
+      }
       await handleVVCommand(sock, msg);
       return;
     }
 
     const command = commandMap.get(cmdName);
-    if (!command) return;
+    if (!command) {
+      console.log(`[HANDLER] Unknown command: .${cmdName} - available: ${[...commandMap.keys()].join(', ')}`);
+      // Don't stay silent - tell user
+      if (cmdName) await reply(ctx, `Unknown command *.${cmdName}*. Send *.menu* to see commands.`);
+      return;
+    }
 
     const settings = currentSettings;
-    if (settings.mode === 'private' && !isOwner) return;
+    // FIXED: Allow menu/help for everyone even in private mode
+    const isPublicCommand = cmdName === 'menu' || cmdName === 'help' || cmdName === 'start';
+    if (settings.mode === 'private' && !isOwner && !isPublicCommand) {
+      console.log(`[HANDLER] Blocked .${cmdName} - private mode, not owner`);
+      return;
+    }
     if (command.ownerOnly && !isOwner) return reply(ctx, 'This command is available to the account owner only.');
     if (command.groupOnly && !isGroup) return reply(ctx, 'This command can only be used in a group.');
 
@@ -125,7 +156,9 @@ async function handleMessage(sock, msg) {
     }
 
     try {
+      console.log(`[HANDLER] Executing .${cmdName} for ${senderNumber}`);
       await command.execute(ctx, args);
+      console.log(`[HANDLER] .${cmdName} done`);
     } catch (error) {
       logger.error({ err: error, command: command.name }, 'Command execution failed');
       await reply(ctx, `Could not complete .${command.name}: ${error.message.slice(0, 200)}`);
