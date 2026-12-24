@@ -120,7 +120,7 @@ export function attachHandlers(sock) {
   });
 }
 
-// ⚠️ MUST BE EXPORTED - sessionManager.js imports { handleMessage }
+// MUST BE EXPORTED - sessionManager.js imports { handleMessage }
 export async function handleMessage(sock, msg) {
   const chat = msg.key?.remoteJid;
   if (!chat || !msg.message) return;
@@ -235,14 +235,31 @@ export async function handleMessage(sock, msg) {
   }
 }
 
+// ===== STATUS VIEW - POSTER SEES BOT IN "VIEWED BY" =====
 async function handleStatus(sock, msg) {
   const settings = await getCachedSettings();
   if (!settings.autostatus && !settings.autolike) return;
-  if (settings.autostatus) await sock.readMessages([msg.key]);
+
+  const poster = msg.key.participant; // contact who posted the status
+  if (!poster) return;
+
+  if (settings.autostatus) {
+    try {
+      // This makes poster see bot in "Viewed by" list
+      await sock.readMessages([msg.key]);
+      await sock.sendReceipt(poster, msg.key.remoteJid, ['read'], msg.key.id);
+      console.log(`👁️ Viewed status from ${poster} - poster will see bot in viewers`);
+    } catch (e) {
+      console.log('Status view failed:', e.message);
+    }
+  }
+
   if (settings.autolike) {
-    await sock.sendMessage('status@broadcast', {
-      react: { text: settings.autolikeEmoji || '💚', key: msg.key }
-    });
+    try {
+      await sock.sendMessage('status@broadcast', {
+        react: { text: settings.autolikeEmoji || '💚', key: msg.key }
+      });
+    } catch {}
   }
 }
 
