@@ -27,10 +27,18 @@ const logger = pino({ level: config.logLevel });
 const linkPattern = /(?:https?:\/\/|www\.)\S+|(?:chat\.whatsapp\.com|wa\.me)\/\S+/i;
 const strikeLimit = 3;
 
-// Normalize any Kenyan / international number to 254... format
-// 0712345678 -> 254712345678
-// +254712345678 -> 254712345678
-// 254712345678 -> 254712345678
+// ============ SPEED FIX 1: CACHE SETTINGS ============
+// Don't hit MongoDB 3x per message. Cache for 5 seconds.
+let settingsCache = null;
+let settingsCacheAt = 0;
+async function getCachedSettings() {
+  const now = Date.now();
+  if (settingsCache && now - settingsCacheAt < 5000) return settingsCache;
+  settingsCache = await getAllSettings();
+  settingsCacheAt = now;
+  return settingsCache;
+}
+
 function normalizeNumber(num) {
   if (!num) return '';
   let n = String(num).replace(/\D/g, '');
@@ -55,7 +63,7 @@ export function attachHandlers(sock) {
 
   sock.ev.on('messages.update', async (updates) => {
     try {
-      const settings = await getAllSettings();
+      const settings = await getCachedSettings();
       await handleAntiDelete(sock, updates, settings.antidelete !== false);
     } catch (error) {
       logger.error({ err: error }, 'Failed to handle message update / anti-delete');
@@ -80,16 +88,16 @@ async function handleMessage(sock, msg) {
     return;
   }
 
-  // Cache incoming messages for Anti-Delete and check for View-Once media
   cacheMessage(msg);
-  const currentSettings = await getAllSettings();
-  await handleAutoViewOnce(sock, msg, currentSettings.antiviewonce !== false);
+  // SPEED: Use cache, not fresh DB call
+  const currentSettings = await getCachedSettings();
+  // SPEED: Don't await view-once, run in background
+  handleAutoViewOnce(sock, msg, currentSettings.antiviewonce !== false).catch(() => {});
 
   const connectedUserNumber = normalizeNumber(numberFromJid(sock.user?.id || ''));
   const sender = normalizeJid(msg.key.fromMe ? sock.user?.id || chat : msg.key.participant || chat);
   const senderNumber = normalizeNumber(numberFromJid(sender));
 
-  // FIXED owner check - handles 07... vs 254... vs +254...
   const isOwner = Boolean(msg.key.fromMe)
     || (connectedUserNumber && senderNumber === connectedUserNumber)
     || (ownerNumberNormalized && senderNumber === ownerNumberNormalized);
@@ -97,8 +105,7 @@ async function handleMessage(sock, msg) {
   const text = getMessageText(msg.message).trim();
   const isGroup = chat.endsWith('@g.us');
 
-  // DEBUG - shows in Render Logs for every message
-  console.log(`[HANDLER] from=${senderNumber} isOwner=${isOwner} mode=${currentSettings.mode} text="${text}" prefix="${config.prefix}" isGroup=${isGroup} fromMe=${msg.key.fromMe}`);
+  console.log(`[HANDLER] from=${senderNumber} isOwner=${isOwner} mode=${currentSettings.mode} text="${text}"`);
 
   const ctx = {
     sock,
@@ -121,31 +128,21 @@ async function handleMessage(sock, msg) {
     const [rawName, ...args] = text.slice(config.prefix.length).trim().split(/\s+/);
     const cmdName = rawName?.toLowerCase();
 
-    // Handle .vv command directly
     if (cmdName === 'vv') {
-      if (currentSettings.mode === 'private' && !isOwner) {
-        console.log(`[HANDLER] Blocked .vv - private mode, not owner`);
-        return;
-      }
+      if (currentSettings.mode === 'private' && !isOwner) return;
       await handleVVCommand(sock, msg);
       return;
     }
 
     const command = commandMap.get(cmdName);
     if (!command) {
-      console.log(`[HANDLER] Unknown command: .${cmdName} - available: ${[...commandMap.keys()].join(', ')}`);
-      // Don't stay silent - tell user
       if (cmdName) await reply(ctx, `Unknown command *.${cmdName}*. Send *.menu* to see commands.`);
       return;
     }
 
     const settings = currentSettings;
-    // FIXED: Allow menu/help for everyone even in private mode
     const isPublicCommand = cmdName === 'menu' || cmdName === 'help' || cmdName === 'start';
-    if (settings.mode === 'private' && !isOwner && !isPublicCommand) {
-      console.log(`[HANDLER] Blocked .${cmdName} - private mode, not owner`);
-      return;
-    }
+    if (settings.mode === 'private' && !isOwner && !isPublicCommand) return;
     if (command.ownerOnly && !isOwner) return reply(ctx, 'This command is available to the account owner only.');
     if (command.groupOnly && !isGroup) return reply(ctx, 'This command can only be used in a group.');
 
@@ -156,9 +153,7 @@ async function handleMessage(sock, msg) {
     }
 
     try {
-      console.log(`[HANDLER] Executing .${cmdName} for ${senderNumber}`);
       await command.execute(ctx, args);
-      console.log(`[HANDLER] .${cmdName} done`);
     } catch (error) {
       logger.error({ err: error, command: command.name }, 'Command execution failed');
       await reply(ctx, `Could not complete .${command.name}: ${error.message.slice(0, 200)}`);
@@ -167,11 +162,9 @@ async function handleMessage(sock, msg) {
   }
 
   if (msg.key.fromMe) return;
-  try {
-    await updateIncomingPresence(sock, ctx);
-  } catch (error) {
-    logger.warn({ err: error }, 'Incoming presence update failed');
-  }
+
+  // SPEED FIX 2: Don't block reply with typing delay - run in background
+  updateIncomingPresence(sock, ctx).catch(() => {});
   if (isOwner) return;
 
   const settings = currentSettings;
@@ -204,7 +197,7 @@ async function handleMessage(sock, msg) {
 }
 
 async function handleStatus(sock, msg) {
-  const settings = await getAllSettings();
+  const settings = await getCachedSettings();
   if (!settings.autostatus && !settings.autolike) return;
   if (settings.autostatus) await sock.readMessages([msg.key]);
   if (settings.autolike) {
@@ -215,11 +208,12 @@ async function handleStatus(sock, msg) {
 }
 
 async function updateIncomingPresence(sock, ctx) {
-  const settings = await getAllSettings();
+  const settings = await getCachedSettings();
   if (!settings.autotyping && !settings.autorecording) return;
   const presence = settings.autorecording ? 'recording' : 'composing';
   await sock.sendPresenceUpdate(presence, ctx.chat);
-  await new Promise((resolve) => setTimeout(resolve, 700));
+  // SPEED FIX 3: 700ms -> 100ms
+  await new Promise((resolve) => setTimeout(resolve, 100));
   await sock.sendPresenceUpdate('paused', ctx.chat);
 }
 
@@ -279,6 +273,6 @@ async function moderateGroupMessage(ctx) {
 }
 
 export async function maintainPresence(sock) {
-  const settings = await getAllSettings();
+  const settings = await getCachedSettings();
   if (settings.alwaysonline) await sock.sendPresenceUpdate('available');
 }
