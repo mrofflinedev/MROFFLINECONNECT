@@ -7,7 +7,8 @@ import pino from 'pino';
 import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
-import { attachHandlers } from './handler.js';
+import { attachHandlers, maintainPresence } from './handler.js';
+import { getCachedMessage } from './utils/privacyFeatures.js';
 import {
   saveSession,
   loadSession,
@@ -18,7 +19,6 @@ import {
 const logger = pino({ level: config.logLevel });
 const sessions = new Map();
 
-// Wait for Baileys socket to be ready before requestPairingCode
 async function waitForSocketReady(sock, timeoutMs = 8000) {
   if (sock.ws?.readyState === 1) return true;
   return new Promise((resolve) => {
@@ -56,7 +56,6 @@ export function getAllSessions() {
   }));
 }
 
-// REQUIRED BY index.js - was missing before
 export function getConnectedCount() {
   return Array.from(sessions.values()).filter(s => s.status === 'connected').length;
 }
@@ -104,7 +103,12 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
     syncFullHistory: false,
     markOnlineOnConnect: true,
     generateHighQualityLinkPreview: true,
-    getMessage: async () => undefined,
+    // FIXED: Return cached message so .vv / quoted / retries can fetch original
+    getMessage: async (key) => {
+      if (!key?.id) return undefined;
+      const cached = getCachedMessage(key.id);
+      return cached?.message;
+    },
   });
 
   const sessionObj = { sock, status: 'connecting', pairingCode: null };
@@ -121,6 +125,12 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
 
   attachHandlers(sock);
 
+  // FIXED: Keep alwaysonline alive
+  const presenceTimer = setInterval(() => {
+    maintainPresence(sock).catch(() => {});
+  }, 30000);
+  sessionObj.presenceTimer = presenceTimer;
+
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
 
@@ -129,6 +139,7 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
       sessionObj.pairingCode = null;
       console.log(`✅ Connected: ${sock.user?.id} (session ${sessionId})`);
       try { await saveSession(sessionId, state.creds); } catch {}
+      maintainPresence(sock).catch(() => {});
     }
 
     if (connection === 'close') {
@@ -136,6 +147,7 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
       console.log(`🔌 Connection closed for ${sessionId}, code=${statusCode}, reconnect=${shouldReconnect}`);
       sessionObj.status = 'disconnected';
+      if (sessionObj.presenceTimer) clearInterval(sessionObj.presenceTimer);
       sessions.delete(sessionId);
       if (shouldReconnect) {
         setTimeout(() => startSession(sessionId).catch(e => console.log('Reconnect failed:', e.message)), 3000);
@@ -146,12 +158,10 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
     }
   });
 
-  // ===== PAIRING CODE - WAIT FOR SOCKET FIRST =====
   if (!state.creds.registered) {
     console.log(`⏳ Waiting for WhatsApp connection for ${clean}...`);
     await waitForSocketReady(sock, 8000);
     await new Promise(r => setTimeout(r, 2000));
-
     let code = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
@@ -166,12 +176,10 @@ export async function startSession(sessionIdOrPhone, forceNew = false) {
         }
       }
     }
-
     if (!code) {
       sessions.delete(sessionId);
       throw new Error('Could not generate pairing code. Socket not connected. Try again.');
     }
-
     sessionObj.pairingCode = code;
     sessionObj.status = 'pairing';
     return { sessionId, pairingCode: code };
@@ -185,7 +193,6 @@ export async function restoreAllSessions() {
   console.log('♻️ Restoring sessions...');
   const ownerPhone = normalizePhone(config.ownerNumber);
   const candidates = [ownerPhone, 'main'].filter(Boolean);
-
   for (const id of candidates) {
     try {
       const creds = await loadSession(id);
@@ -197,7 +204,6 @@ export async function restoreAllSessions() {
       console.log(`Restore ${id} failed:`, e.message);
     }
   }
-
   try {
     const base = path.join(process.cwd(), 'sessions');
     if (fs.existsSync(base)) {
@@ -219,13 +225,13 @@ export async function restoreAllSessions() {
       }
     }
   } catch (e) { console.log('Local restore scan failed:', e.message); }
-
   console.log(`♻️ Restore done. Active sessions: ${sessions.size}`);
   return sessions.size;
 }
 
 export async function logoutSession(sessionId) {
   const s = sessions.get(sessionId);
+  if (s?.presenceTimer) clearInterval(s.presenceTimer);
   if (s?.sock) {
     try { await s.sock.logout(); } catch {}
   }
