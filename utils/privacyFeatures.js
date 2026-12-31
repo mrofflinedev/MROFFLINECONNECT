@@ -12,6 +12,11 @@ export function cacheMessage(msg) {
     messageCache.set(msg.key.id, msg);
 }
 
+// NEEDED BY sessionManager.js - for getMessage / .vv
+export function getCachedMessage(id) {
+    return messageCache.get(id);
+}
+
 // 1. Automatic Anti-View Once Handler
 export async function handleAutoViewOnce(sock, msg, isEnabled = true) {
     if (!isEnabled || msg.key.fromMe) return;
