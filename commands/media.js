@@ -25,6 +25,45 @@ async function aiCommand(ctx, args, label = 'ai') {
   }
 }
 
+// ===== FIXED SONG: API instead of yt-dlp (yt-dlp blocked on Render) =====
+async function downloadSongViaAPI(videoUrl) {
+  const apis = [
+    // API 1 - vreden (same as your tiktok, usually works)
+    async () => {
+      const res = await axios.get(`https://api.vreden.my.id/api/ytmp3?url=${encodeURIComponent(videoUrl)}`, { timeout: 60000 });
+      const dl = res.data?.result?.download?.url || res.data?.result?.download || res.data?.result?.url || res.data?.data?.dl;
+      if (!dl) throw new Error('vreden no link');
+      return dl;
+    },
+    // API 2 - siputzx
+    async () => {
+      const res = await axios.get(`https://api.siputzx.my.id/api/d/ytmp3?url=${encodeURIComponent(videoUrl)}`, { timeout: 60000 });
+      const dl = res.data?.data?.dl || res.data?.data?.download || res.data?.dl;
+      if (!dl) throw new Error('siputzx no link');
+      return dl;
+    },
+    // API 3 - api dede
+    async () => {
+      const res = await axios.get(`https://api.dedexyz.xyz/download/ytmp3?url=${encodeURIComponent(videoUrl)}`, { timeout: 60000 });
+      const dl = res.data?.result?.download || res.data?.download;
+      if (!dl) throw new Error('dedexyz no link');
+      return dl;
+    },
+  ];
+
+  for (const fn of apis) {
+    try {
+      const dlUrl = await fn();
+      const file = await axios.get(dlUrl, { responseType: 'arraybuffer', timeout: 90000, maxContentLength: 50 * 1024 * 1024 });
+      if (file.data?.length > 10000) return Buffer.from(file.data);
+    } catch (e) {
+      console.log('song API failed:', e.message);
+      continue;
+    }
+  }
+  throw new Error('All song APIs failed');
+}
+
 async function songCommand(ctx, args) {
   const query = args.join(' ').replace(/^for\s+/i, '').trim();
   if (!query) return reply(ctx, 'Usage: *.song Juice WRLD - For The Broken*');
@@ -39,27 +78,7 @@ async function songCommand(ctx, args) {
       caption: `🎵 *${video.title}*\n👤 ${video.author.name}\n⏱️ ${video.timestamp}\n\n_Downloading audio..._`
     }, { quoted: ctx.msg });
 
-    const { execFile } = await import('child_process');
-    const { promisify } = await import('util');
-    const execFileAsync = promisify(execFile);
-    const fs = await import('fs');
-    const os = await import('os');
-    const path = await import('path');
-    const tmpFile = path.join(os.tmpdir(), `song-${Date.now()}.mp3`);
-
-    // yt-dlp binary - installed via pip, no npm package
-    await execFileAsync('yt-dlp', [
-      '-x', '--audio-format', 'mp3',
-      '--audio-quality', '0',
-      '--no-playlist',
-      '--extractor-args', 'youtube:player_client=android',
-      '-o', tmpFile,
-      video.url
-    ], { timeout: 90000 });
-
-    if (!fs.existsSync(tmpFile)) throw new Error('yt-dlp produced no file');
-    const buffer = fs.readFileSync(tmpFile);
-    try { fs.unlinkSync(tmpFile); } catch {}
+    const buffer = await downloadSongViaAPI(video.url);
 
     await ctx.sock.sendMessage(ctx.chat, {
       audio: buffer,
