@@ -6,8 +6,9 @@ function clean(v) {
 }
 
 export const config = {
-  // ✅ BOT IDENTITY - THIS WAS MISSING
+  // ✅ BOT IDENTITY - FIXED
   botName: clean(process.env.BOT_NAME || 'MROFFLINE_MD'),
+  appName: clean(process.env.APP_NAME || process.env.BOT_NAME || 'MROFFLINE_MD'),
   ownerName: clean(process.env.OWNER_NAME || 'MR OFFLINE DEV'),
   ownerNumber: clean(process.env.OWNER_NUMBER || '254796943289'),
   prefix: process.env.PREFIX || '.',
@@ -32,3 +33,4 @@ export const config = {
 // Debug log on startup - check Render Logs for this line
 console.log(`🔑 AI Key loaded: ${config.aiApiKey ? 'YES (' + config.aiApiKey.slice(0, 7) + '...)' : 'NO - MISSING!'}`);
 console.log(`🤖 Bot loaded: ${config.botName} | Powered by ${config.ownerName}`);
+console.log(`📱 App Name: ${config.appName}`);
